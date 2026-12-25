@@ -15,7 +15,10 @@ const serializedPushSubscription = {
   },
 };
 
-async function addProductAndOpenCheckout(page: import("@playwright/test").Page) {
+async function addProductAndOpenCheckout(
+  page: import("@playwright/test").Page,
+  couponCode?: string,
+) {
   await page.goto("/");
   await page.getByRole("link", { name: "Refrigerante E2E" }).first().click();
   await page.getByRole("button", { name: /Colocar na cesta/ }).click();
@@ -24,6 +27,11 @@ async function addProductAndOpenCheckout(page: import("@playwright/test").Page) 
   await page.getByRole("button", { name: "Confirmar compra" }).click();
   await expect(page).toHaveURL(/\/carrinho$/);
   await expect(page.getByPlaceholder("Código do cupom")).toBeVisible();
+  if (couponCode) {
+    await page.getByPlaceholder("Código do cupom").fill(couponCode);
+    await page.getByRole("button", { name: "Usar no pedido" }).click();
+    await expect(page.getByText(`Cupom ${couponCode} aplicado.`)).toBeVisible();
+  }
   await page.getByRole("link", { name: /Continuar/ }).click();
   await expect(page).toHaveURL(/\/checkout$/);
 }
@@ -34,6 +42,10 @@ async function fillCheckout(page: import("@playwright/test").Page) {
   await page.getByLabel("Rua").fill("Rua de Teste");
   await page.getByLabel("Número").fill("10");
   await page.getByLabel("Bairro").fill("Centro");
+}
+
+function getWhatsAppMessage(url: string) {
+  return new URL(url).searchParams.get("text")?.replace(/\u00a0/g, " ") ?? "";
 }
 
 async function loginAsAdmin(page: import("@playwright/test").Page) {
@@ -80,7 +92,36 @@ test("checkout abre o WhatsApp em uma aba criada pelo clique do cliente", async 
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
   await expect(page.getByRole("heading", { name: "Confira e envie seu pedido" })).toBeVisible();
-  expect(new URL(popup.url()).searchParams.get("text")).toContain("Cliente de Teste");
+  const message = getWhatsAppMessage(popup.url());
+  expect(message).toMatch(/^Olá! Fiz o pedido \*[^*]+\*\./);
+  expect(message).toContain("Meu nome é Cliente de Teste e meu WhatsApp é 11999990000.");
+  expect(message).toContain("*Itens do pedido:*\n• 1x Refrigerante E2E (un) — R$ 5,25");
+  expect(message).toContain("*Endereço de entrega:*\nRua de Teste, 10 - Centro");
+  expect(message).toContain("*Subtotal:* R$ 5,25");
+  expect(message).toContain("*Cupom utilizado:* Não utilizei");
+  expect(message).toContain("*Total:* R$ 5,25");
+  expect(message).toContain("*Forma de pagamento:* Pix");
+});
+
+test("mensagem do WhatsApp informa o cupom e o desconto usados", async ({ page }) => {
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
+  await addProductAndOpenCheckout(page, "E2E10");
+  await fillCheckout(page);
+
+  await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+  const whatsappLink = page.getByRole("link", { name: "Abrir WhatsApp e enviar pedido" });
+  await expect(whatsappLink).toBeVisible();
+  const message = getWhatsAppMessage((await whatsappLink.getAttribute("href")) ?? "");
+
+  expect(message).toContain("*Subtotal:* R$ 5,25");
+  expect(message).toContain("*Cupom utilizado:* E2E10");
+  expect(message).toContain("*Desconto:* -R$ 0,52");
+  expect(message).toContain("*Total:* R$ 4,73");
+  expect(message).toContain("*Forma de pagamento:* Pix");
 });
 
 test("mostra link de WhatsApp quando o navegador bloqueia nova aba", async ({ page }) => {
