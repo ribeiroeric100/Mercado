@@ -194,25 +194,20 @@ function Home() {
       </section>
 
       <footer className="mt-10 rounded-2xl bg-primary p-6 text-primary-foreground sm:p-8">
-        <div className="grid gap-6 sm:grid-cols-2">
+        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <h2 className="text-lg font-bold">Atendimento Verdemar</h2>
-            <p className="mt-2 text-sm text-primary-foreground/85">
-              {storeSettings?.phone ? (
-                <a
-                  href={`https://wa.me/${storeSettings.phone}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2"
-                >
-                  WhatsApp da loja
-                </a>
-              ) : storeSettings ? (
-                "WhatsApp ainda não cadastrado."
-              ) : (
-                "Carregando contato..."
-              )}
-            </p>
+            <img src="/logo-verdemar.png" alt="Verdemar" className="h-auto w-56 max-w-full" />
+            <div className="mt-6 h-14" aria-hidden="true" />
+            {storeSettings?.phone && (
+              <a
+                href={`https://wa.me/${storeSettings.phone}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-5 py-3 text-sm font-bold text-accent-foreground transition hover:brightness-105"
+              >
+                Chamar no WhatsApp
+              </a>
+            )}
             {storeInfoError && (
               <p className="mt-2 text-xs text-primary-foreground/80" role="status">
                 {storeInfoError}
@@ -220,19 +215,28 @@ function Home() {
             )}
           </div>
           <div>
-            <h2 className="text-lg font-bold">Horários</h2>
-            <p className="mt-2 text-sm text-primary-foreground/85">
+            <h2 className="text-lg font-bold text-accent">Horários</h2>
+            <p className="mt-3 space-y-2 text-sm text-primary-foreground/85">
               {storeSettings?.hoursConfigured
                 ? availableDays.length
-                  ? availableDays.join(" · ")
+                  ? availableDays.map((day) => (
+                      <span key={day} className="block">
+                        {day}
+                      </span>
+                    ))
                   : "Fechado todos os dias"
                 : storeSettings
                   ? "Horários ainda não cadastrados."
                   : "Carregando horários..."}
             </p>
-            <p className="mt-3 text-sm text-primary-foreground/85">
-              Pix, cartão na entrega ou dinheiro.
-            </p>
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-accent">Pagamento</h2>
+            <ul className="mt-3 space-y-2 text-sm text-primary-foreground/85">
+              <li>Pix</li>
+              <li>Cartão na entrega</li>
+              <li>Dinheiro, com troco</li>
+            </ul>
           </div>
         </div>
       </footer>
