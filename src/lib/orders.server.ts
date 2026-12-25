@@ -82,6 +82,7 @@ const schema = `
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     image_data_url TEXT NOT NULL,
+    mobile_image_data_url TEXT,
     destination TEXT NOT NULL,
     starts_at TEXT,
     ends_at TEXT,
@@ -137,6 +138,10 @@ let database: DatabaseSync | undefined;
 
 export function initializeDatabase(db: DatabaseSync): void {
   db.exec(schema);
+  const bannerColumns = db.prepare("PRAGMA table_info(banners)").all() as { name: string }[];
+  if (!bannerColumns.some((column) => column.name === "mobile_image_data_url")) {
+    db.exec("ALTER TABLE banners ADD COLUMN mobile_image_data_url TEXT");
+  }
 }
 
 export function getDatabase(): DatabaseSync {

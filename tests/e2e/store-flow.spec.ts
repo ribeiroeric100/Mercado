@@ -48,6 +48,11 @@ function getWhatsAppMessage(url: string) {
   return new URL(url).searchParams.get("text")?.replace(/\u00a0/g, " ") ?? "";
 }
 
+const desktopBannerDataUrl =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkacAAAAASUVORK5CYII=";
+const mobileBannerDataUrl =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
 async function loginAsAdmin(page: import("@playwright/test").Page) {
   await page.goto("/painel");
   await page.waitForLoadState("networkidle");
@@ -78,7 +83,9 @@ test("cesta do produto permanece no modal e no checkout", async ({ page }) => {
   await expect(page.getByText("R$ 10,50").first()).toBeVisible();
 });
 
-test("checkout abre o WhatsApp em uma aba criada pelo clique do cliente", async ({ page }) => {
+test("cliente retorna do WhatsApp à confirmação sem cair em uma aba em branco", async ({
+  page,
+}) => {
   await page
     .context()
     .route("https://wa.me/**", (route) =>
@@ -87,12 +94,13 @@ test("checkout abre o WhatsApp em uma aba criada pelo clique do cliente", async 
   await addProductAndOpenCheckout(page);
   await fillCheckout(page);
 
-  const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-  const popup = await popupPromise;
-  await expect(popup).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
-  await expect(page.getByRole("heading", { name: "Confira e envie seu pedido" })).toBeVisible();
-  const message = getWhatsAppMessage(popup.url());
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+  const message = getWhatsAppMessage(page.url());
+  await page.goBack();
+  await expect(page).toHaveURL(/\/pedido-confirmado$/);
+  await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Voltar ao site" })).toBeVisible();
   expect(message).toMatch(/^Olá! Fiz o pedido \*[^*]+\*\./);
   expect(message).toContain("Meu nome é Cliente de Teste e meu WhatsApp é 11999990000.");
   expect(message).toContain("*Itens do pedido:*\n• 1x Refrigerante E2E (un) — R$ 5,25");
@@ -113,9 +121,10 @@ test("mensagem do WhatsApp informa o cupom e o desconto usados", async ({ page }
   await fillCheckout(page);
 
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-  const whatsappLink = page.getByRole("link", { name: "Abrir WhatsApp e enviar pedido" });
-  await expect(whatsappLink).toBeVisible();
-  const message = getWhatsAppMessage((await whatsappLink.getAttribute("href")) ?? "");
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+  const message = getWhatsAppMessage(page.url());
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
 
   expect(message).toContain("*Subtotal:* R$ 5,25");
   expect(message).toContain("*Cupom utilizado:* E2E10");
@@ -124,24 +133,28 @@ test("mensagem do WhatsApp informa o cupom e o desconto usados", async ({ page }
   expect(message).toContain("*Forma de pagamento:* Pix");
 });
 
-test("mostra link de WhatsApp quando o navegador bloqueia nova aba", async ({ page }) => {
-  await page.addInitScript(() => {
-    window.open = () => null;
-  });
+test("confirmação mantém os botões de WhatsApp e de retorno ao site", async ({ page }) => {
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
   await addProductAndOpenCheckout(page);
   await fillCheckout(page);
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-  await expect(page.getByRole("heading", { name: "Confira e envie seu pedido" })).toBeVisible();
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Abrir WhatsApp e enviar pedido" })).toHaveAttribute(
     "href",
     /^https:\/\/wa\.me\/15551234567/,
   );
+  await expect(page.getByRole("link", { name: "Voltar ao site" })).toHaveAttribute("href", "/");
 });
 
 test("permite ativar avisos push no dispositivo do administrador", async ({ page }) => {
   await page.addInitScript((savedSubscription) => {
-    window.open = () => null;
     const subscription = {
       endpoint: savedSubscription.endpoint,
       toJSON: () => savedSubscription,
@@ -177,10 +190,47 @@ test("permite ativar avisos push no dispositivo do administrador", async ({ page
     "Avisos de novos pedidos ativados neste dispositivo.",
   );
 
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
   await addProductAndOpenCheckout(page);
   await fillCheckout(page);
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-  await expect(page.getByRole("heading", { name: "Confira e envie seu pedido" })).toBeVisible();
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+});
+
+test("painel salva banners para PC e celular e a loja seleciona pela tela", async ({ page }) => {
+  await loginAsAdmin(page);
+  await page.getByRole("link", { name: "Banners e cupons" }).first().click();
+  await page.getByLabel("Título").fill("Banner responsivo E2E");
+  await page.getByPlaceholder("/produtos").fill("/produtos");
+  await page.getByLabel("Imagem do banner para PC").setInputFiles({
+    name: "banner-pc.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(desktopBannerDataUrl.split(",")[1], "base64"),
+  });
+  await page.getByLabel("Imagem do banner para celular").setInputFiles({
+    name: "banner-celular.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(mobileBannerDataUrl.split(",")[1], "base64"),
+  });
+  await page.getByRole("button", { name: "Cadastrar banner" }).click();
+  await expect(page.getByRole("status")).toContainText("Banner cadastrado.");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const banner = page.getByRole("link", { name: "Banner responsivo E2E" });
+  const image = banner.locator("img");
+  await expect
+    .poll(() => image.evaluate((element) => (element as HTMLImageElement).currentSrc))
+    .toBe(mobileBannerDataUrl);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect
+    .poll(() => image.evaluate((element) => (element as HTMLImageElement).currentSrc))
+    .toBe(desktopBannerDataUrl);
 });
 
 test("explica que notificações push exigem uma origem segura", async ({ page }) => {

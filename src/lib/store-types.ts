@@ -15,6 +15,7 @@ export type ManagedBanner = {
   id: string;
   title: string;
   imageDataUrl: string;
+  mobileImageDataUrl: string | null;
   destination: string;
   startsAt: string | null;
   endsAt: string | null;

@@ -23,6 +23,7 @@ const bannerSchema = z.object({
     id: z.string().uuid().optional(),
     title: z.string().trim().min(1).max(120),
     imageDataUrl: z.string().max(4_300_000),
+    mobileImageDataUrl: z.string().max(4_300_000),
     destination: z.string().trim().min(1).max(500),
     startsAt: z.string().max(40).nullable(),
     endsAt: z.string().max(40).nullable(),

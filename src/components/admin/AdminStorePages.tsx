@@ -36,6 +36,7 @@ const bannerImageLimit = 3_145_728;
 const emptyBanner = {
   title: "",
   imageDataUrl: null,
+  mobileImageDataUrl: null,
   destination: "/produtos",
   startsAt: "",
   endsAt: "",
@@ -129,21 +130,24 @@ export function BannerManagementPage() {
     setNotice("");
   };
 
-  const uploadImage = (event: ChangeEvent<HTMLInputElement>) => {
+  const uploadImage = (
+    event: ChangeEvent<HTMLInputElement>,
+    imageField: "imageDataUrl" | "mobileImageDataUrl",
+  ) => {
     const file = event.target.files?.[0];
     if (!file) return;
     if (
       !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
       file.size > bannerImageLimit
     ) {
-      setFormError("Envie uma imagem JPG, PNG ou WEBP de até 3 MB.");
+      setFormError("Cada imagem deve ser JPG, PNG ou WEBP de até 3 MB.");
       event.target.value = "";
       return;
     }
     const reader = new FileReader();
     reader.onerror = () => setFormError("Não foi possível ler a imagem. Tente outro arquivo.");
     reader.onload = () => {
-      if (typeof reader.result === "string") updateDraft("imageDataUrl", reader.result);
+      if (typeof reader.result === "string") updateDraft(imageField, reader.result);
       else setFormError("Não foi possível ler a imagem. Tente outro arquivo.");
     };
     reader.readAsDataURL(file);
@@ -157,7 +161,11 @@ export function BannerManagementPage() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft.imageDataUrl) {
-      setFormError("Escolha uma imagem para o banner.");
+      setFormError("Escolha a imagem do banner para PC.");
+      return;
+    }
+    if (!draft.mobileImageDataUrl) {
+      setFormError("Escolha a imagem do banner para celular.");
       return;
     }
     const startsAt = dateToIso(draft.startsAt);
@@ -177,6 +185,7 @@ export function BannerManagementPage() {
             ...(draft.id ? { id: draft.id } : {}),
             title: draft.title,
             imageDataUrl: draft.imageDataUrl,
+            mobileImageDataUrl: draft.mobileImageDataUrl,
             destination: draft.destination,
             startsAt,
             endsAt,
@@ -187,7 +196,7 @@ export function BannerManagementPage() {
       if (!result.ok) {
         setFormError(
           result.errorCode === "invalid_image"
-            ? "A imagem precisa ser JPG, PNG ou WEBP válida e ter até 3 MB."
+            ? "As duas imagens precisam ser JPG, PNG ou WEBP válidas e ter até 3 MB cada."
             : result.errorCode === "not_found"
               ? "Esse banner não existe mais. Atualize a lista."
               : "Confira título, destino e período do banner.",
@@ -210,6 +219,7 @@ export function BannerManagementPage() {
       id: banner.id,
       title: banner.title,
       imageDataUrl: banner.imageDataUrl,
+      mobileImageDataUrl: banner.mobileImageDataUrl,
       destination: banner.destination,
       startsAt: isoToDate(banner.startsAt),
       endsAt: isoToDate(banner.endsAt),
@@ -341,38 +351,74 @@ export function BannerManagementPage() {
           </label>
           <div className="sm:col-span-2">
             <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-              Imagem JPG, PNG ou WEBP (até 3 MB)
+              Imagens JPG, PNG ou WEBP (até 3 MB cada)
             </span>
-            <div className="flex flex-wrap items-center gap-4 rounded-lg border border-dashed border-input bg-background p-4">
-              {draft.imageDataUrl ? (
-                <img
-                  src={draft.imageDataUrl}
-                  alt="Prévia do banner"
-                  className="h-24 w-40 rounded-lg object-cover"
-                />
-              ) : (
-                <div className="grid h-24 w-40 place-items-center rounded-lg bg-surface text-muted-foreground">
-                  <ImagePlus className="h-7 w-7" />
+            <p className="mb-3 text-xs text-muted-foreground">
+              Recomendado: PC 1920 × 640 px (proporção 3:1) e celular 1200 × 675 px (16:9).
+              Aparelhos menores usam automaticamente a versão para celular.
+            </p>
+            {draft.id && !draft.mobileImageDataUrl && (
+              <p className="mb-3 text-xs text-muted-foreground">
+                Este banner antigo ainda não tem uma imagem própria para celular. Envie uma para
+                atualizar o banner.
+              </p>
+            )}
+            <div className="grid gap-4 rounded-lg border border-dashed border-input bg-background p-4 sm:grid-cols-2">
+              {(
+                [
+                  {
+                    field: "imageDataUrl",
+                    title: "Banner para PC",
+                    hint: "1920 × 640 px · 3:1",
+                    label: "Imagem do banner para PC",
+                    image: draft.imageDataUrl,
+                  },
+                  {
+                    field: "mobileImageDataUrl",
+                    title: "Banner para celular",
+                    hint: "1200 × 675 px · 16:9",
+                    label: "Imagem do banner para celular",
+                    image: draft.mobileImageDataUrl,
+                  },
+                ] as const
+              ).map(({ field, title, hint, label, image }) => (
+                <div key={field} className="min-w-0">
+                  <p className="mb-1 text-sm font-semibold">{title}</p>
+                  <p className="mb-2 text-xs text-muted-foreground">{hint}</p>
+                  {image ? (
+                    <img
+                      src={image}
+                      alt={`Prévia do ${title.toLowerCase()}`}
+                      className={`w-full rounded-lg object-cover ${field === "imageDataUrl" ? "aspect-[3/1]" : "aspect-[16/9]"}`}
+                    />
+                  ) : (
+                    <div
+                      className={`grid w-full place-items-center rounded-lg bg-surface text-muted-foreground ${field === "imageDataUrl" ? "aspect-[3/1]" : "aspect-[16/9]"}`}
+                    >
+                      <ImagePlus className="h-7 w-7" />
+                    </div>
+                  )}
+                  <label className="mt-3 inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-primary-soft px-3 text-sm font-semibold text-accent-foreground">
+                    <Upload className="h-4 w-4" /> Escolher imagem
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      aria-label={label}
+                      onChange={(event) => uploadImage(event, field)}
+                      className="sr-only"
+                    />
+                  </label>
+                  {image && (
+                    <button
+                      type="button"
+                      onClick={() => updateDraft(field, null)}
+                      className="ml-3 text-sm text-destructive underline"
+                    >
+                      Remover imagem
+                    </button>
+                  )}
                 </div>
-              )}
-              <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-primary-soft px-3 text-sm font-semibold text-accent-foreground">
-                <Upload className="h-4 w-4" /> Escolher imagem
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={uploadImage}
-                  className="sr-only"
-                />
-              </label>
-              {draft.imageDataUrl && (
-                <button
-                  type="button"
-                  onClick={() => updateDraft("imageDataUrl", null)}
-                  className="text-sm text-destructive underline"
-                >
-                  Remover imagem
-                </button>
-              )}
+              ))}
             </div>
           </div>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">

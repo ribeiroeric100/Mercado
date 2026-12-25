@@ -7,7 +7,10 @@ import { storeDays } from "./store-types";
 
 const maximumBannerImageSize = 3_145_728;
 
-export type SaveBannerInput = Omit<ManagedBanner, "id"> & { id?: string };
+export type SaveBannerInput = Omit<ManagedBanner, "id" | "mobileImageDataUrl"> & {
+  id?: string;
+  mobileImageDataUrl: string;
+};
 export type SaveCouponInput = {
   code: string;
   discountType: "percent" | "fixed";
@@ -74,7 +77,7 @@ export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBann
   const now = new Date().toISOString();
   const rows = db
     .prepare(
-      `SELECT id, title, image_data_url, destination, starts_at, ends_at, active
+      `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
        FROM banners
        WHERE active = 1
          AND (starts_at IS NULL OR starts_at <= ?)
@@ -85,6 +88,7 @@ export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBann
     id: string;
     title: string;
     image_data_url: string;
+    mobile_image_data_url: string | null;
     destination: string;
     starts_at: string | null;
     ends_at: string | null;
@@ -94,6 +98,7 @@ export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBann
     id: row.id,
     title: row.title,
     imageDataUrl: row.image_data_url,
+    mobileImageDataUrl: row.mobile_image_data_url,
     destination: row.destination,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
@@ -104,13 +109,14 @@ export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBann
 export function listManagedBanners(db: DatabaseSync): ManagedBanner[] {
   const rows = db
     .prepare(
-      `SELECT id, title, image_data_url, destination, starts_at, ends_at, active
+      `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
        FROM banners ORDER BY created_at DESC`,
     )
     .all() as {
     id: string;
     title: string;
     image_data_url: string;
+    mobile_image_data_url: string | null;
     destination: string;
     starts_at: string | null;
     ends_at: string | null;
@@ -120,6 +126,7 @@ export function listManagedBanners(db: DatabaseSync): ManagedBanner[] {
     id: row.id,
     title: row.title,
     imageDataUrl: row.image_data_url,
+    mobileImageDataUrl: row.mobile_image_data_url,
     destination: row.destination,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
@@ -129,10 +136,18 @@ export function listManagedBanners(db: DatabaseSync): ManagedBanner[] {
 
 export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBanner {
   const title = input.title.trim();
-  if (!title || title.length > 120 || input.imageDataUrl.length > 4_300_000) {
+  if (
+    !title ||
+    title.length > 120 ||
+    input.imageDataUrl.length > 4_300_000 ||
+    input.mobileImageDataUrl.length > 4_300_000
+  ) {
     throw new StoreManagementError("invalid_banner");
   }
-  if (!isValidImageDataUrl(input.imageDataUrl, maximumBannerImageSize)) {
+  if (
+    !isValidImageDataUrl(input.imageDataUrl, maximumBannerImageSize) ||
+    !isValidImageDataUrl(input.mobileImageDataUrl, maximumBannerImageSize)
+  ) {
     throw new StoreManagementError("invalid_image");
   }
   const destination = normalizeDestination(input.destination);
@@ -145,12 +160,13 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
   if (input.id) {
     const result = db
       .prepare(
-        `UPDATE banners SET title = ?, image_data_url = ?, destination = ?,
+        `UPDATE banners SET title = ?, image_data_url = ?, mobile_image_data_url = ?, destination = ?,
            starts_at = ?, ends_at = ?, active = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         title,
         input.imageDataUrl,
+        input.mobileImageDataUrl,
         destination,
         startsAt,
         endsAt,
@@ -162,12 +178,13 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
   } else {
     db.prepare(
       `INSERT INTO banners
-         (id, title, image_data_url, destination, starts_at, ends_at, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       title,
       input.imageDataUrl,
+      input.mobileImageDataUrl,
       destination,
       startsAt,
       endsAt,
@@ -181,6 +198,7 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
     id,
     title,
     imageDataUrl: input.imageDataUrl,
+    mobileImageDataUrl: input.mobileImageDataUrl,
     destination,
     startsAt,
     endsAt,

@@ -5,8 +5,6 @@ import { Header } from "@/components/Header";
 import { useCart } from "@/lib/cart";
 import { formatBRL } from "@/lib/products";
 import { createOrderFn, validateCouponFn } from "@/lib/api/order.functions";
-import { getStoreSettingsFn } from "@/lib/api/store-management.functions";
-import { buildOrderWhatsAppUrl } from "@/lib/order-message";
 import type { CashChangeMode } from "@/lib/order-types";
 
 export const Route = createFileRoute("/checkout")({
@@ -98,8 +96,6 @@ function CheckoutPage() {
     e.preventDefault();
     setSubmitError("");
     setIsSubmitting(true);
-    const whatsappWindow = window.open("about:blank", "_blank");
-    if (whatsappWindow) whatsappWindow.opener = null;
     try {
       const result = await createOrderFn({
         data: {
@@ -119,7 +115,6 @@ function CheckoutPage() {
         },
       });
       if (!result.ok) {
-        whatsappWindow?.close();
         const messages = {
           empty_order: "Sua cesta está vazia.",
           product_unavailable: "Um ou mais produtos não estão mais disponíveis.",
@@ -137,36 +132,17 @@ function CheckoutPage() {
         sessionStorage.removeItem("verdemar_coupon");
         orderCreated.current = true;
       } catch (error) {
-        whatsappWindow?.close();
         console.error("O pedido foi salvo, mas a confirmação não pôde ser preparada.", error);
         setSubmitError(
           `O pedido ${result.order.number} foi salvo, mas este navegador não conseguiu preparar a confirmação. Não confirme novamente; informe esse número à loja.`,
         );
         return;
       }
-      if (whatsappWindow) {
-        try {
-          const storeSettings = await getStoreSettingsFn();
-          if (storeSettings.phone) {
-            whatsappWindow.location.replace(
-              buildOrderWhatsAppUrl(storeSettings.phone, result.order),
-            );
-          } else {
-            whatsappWindow.close();
-          }
-        } catch (error) {
-          whatsappWindow.close();
-          console.error("O pedido foi salvo, mas não foi possível abrir o WhatsApp.", error);
-        }
-      }
       clear();
       await navigate({ to: "/pedido-confirmado" });
     } catch (error) {
-      whatsappWindow?.close();
       console.error("Não foi possível salvar o pedido.", error);
-      setSubmitError(
-        "Não foi possível salvar o pedido. Nenhuma mensagem foi aberta; tente novamente.",
-      );
+      setSubmitError("Não foi possível salvar o pedido. Confira sua conexão e tente novamente.");
     } finally {
       setIsSubmitting(false);
     }

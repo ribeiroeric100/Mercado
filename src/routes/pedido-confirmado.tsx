@@ -21,6 +21,7 @@ function ConfirmedPage() {
   const [order, setOrder] = useState<PersistedOrder | null>(null);
   const [storePhone, setStorePhone] = useState<string | null>(null);
   const [storeSettingsError, setStoreSettingsError] = useState("");
+  const [whatsappLaunchError, setWhatsappLaunchError] = useState("");
   const [copyNotice, setCopyNotice] = useState("");
 
   useEffect(() => {
@@ -47,6 +48,19 @@ function ConfirmedPage() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!order || !storePhone) return;
+    try {
+      if (sessionStorage.getItem("last_order_whatsapp_opened") === order.number) return;
+      sessionStorage.setItem("last_order_whatsapp_opened", order.number);
+    } catch (error) {
+      console.error("Não foi possível preparar a abertura do WhatsApp.", error);
+      setWhatsappLaunchError("Use o botão abaixo para abrir e enviar a mensagem à loja.");
+      return;
+    }
+    window.location.assign(buildOrderWhatsAppUrl(storePhone, order));
+  }, [order, storePhone]);
+
   if (!order) return null;
 
   const messageText = buildOrderWhatsAppMessage(order);
@@ -70,11 +84,12 @@ function ConfirmedPage() {
           <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-primary text-primary-foreground animate-in zoom-in-50 duration-300">
             <Check className="h-8 w-8" strokeWidth={3} />
           </div>
-          <h1 className="mt-5 text-2xl font-bold tracking-tight">Confira e envie seu pedido</h1>
+          <h1 className="mt-5 text-2xl font-bold tracking-tight">Pedido registrado com sucesso!</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            O pedido <strong className="text-foreground">{order.number}</strong> foi registrado. Se
-            o WhatsApp não abriu em uma nova aba, use o botão abaixo para abrir a mensagem e
-            enviá-la à loja.
+            O pedido <strong className="text-foreground">{order.number}</strong> foi registrado.
+            {storePhone
+              ? " Abrimos o WhatsApp para você enviar a mensagem à loja. Depois, volte aqui para conferir os detalhes ou retornar ao site."
+              : " Abra o WhatsApp pelo botão abaixo para enviar a mensagem à loja."}
           </p>
 
           <div className="mt-5 rounded-2xl bg-surface p-4 text-left">
@@ -132,11 +147,14 @@ function ConfirmedPage() {
           </div>
 
           <div className="mt-6 space-y-2">
+            {whatsappLaunchError && (
+              <p className="text-sm text-muted-foreground" role="status">
+                {whatsappLaunchError}
+              </p>
+            )}
             {whatsappUrl ? (
               <a
                 href={whatsappUrl}
-                target="_blank"
-                rel="noreferrer"
                 className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground transition hover:opacity-90"
               >
                 <MessageCircle className="h-4 w-4" /> Abrir WhatsApp e enviar pedido
@@ -173,7 +191,7 @@ function ConfirmedPage() {
               to="/"
               className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-border bg-card text-sm font-semibold text-foreground transition hover:bg-surface"
             >
-              <HomeIcon className="h-4 w-4" /> Voltar para compras
+              <HomeIcon className="h-4 w-4" /> Voltar ao site
             </Link>
           </div>
         </div>

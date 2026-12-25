@@ -71,11 +71,17 @@ function Home() {
             className="block w-full overflow-hidden"
             aria-label={activeBanner.title}
           >
-            <img
-              src={activeBanner.imageDataUrl}
-              alt={activeBanner.title}
-              className="block h-52 w-full object-cover sm:h-64 lg:h-72"
-            />
+            <picture className="block w-full">
+              <source
+                media="(max-width: 639px)"
+                srcSet={activeBanner.mobileImageDataUrl ?? activeBanner.imageDataUrl}
+              />
+              <img
+                src={activeBanner.imageDataUrl}
+                alt={activeBanner.title}
+                className="block aspect-[16/9] w-full object-cover sm:aspect-[3/1]"
+              />
+            </picture>
           </a>
         )}
         {!activeBanner && (
