@@ -15,6 +15,14 @@ dist-ssr
 .tanstack/**
 .nitro
 *.local
+data/verdemar.sqlite*
+data/admin-path.txt
+data/admin-pin.txt
+data/admin-session-secret.txt
+data/verdemar-vapid-keys.json
+data/e2e*
+test-results/
+playwright-report/
 
 # Wrangler / Cloudflare
 .wrangler/

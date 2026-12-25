@@ -1,79 +1,111 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Check, MessageCircle, Home as HomeIcon, MapPin, CreditCard } from "lucide-react";
+import { Check, MessageCircle, Home as HomeIcon, MapPin, CreditCard, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCart } from "@/lib/cart";
 import { formatBRL } from "@/lib/products";
+import type { PersistedOrder } from "@/lib/order-types";
+import { Header } from "@/components/Header";
+import { getStoreSettingsFn } from "@/lib/api/store-management.functions";
+import { buildOrderWhatsAppMessage, buildOrderWhatsAppUrl } from "@/lib/order-message";
 
 export const Route = createFileRoute("/pedido-confirmado")({
   head: () => ({ meta: [{ title: "Pedido confirmado · Verdemar" }] }),
   component: ConfirmedPage,
 });
 
-type Order = {
-  form: { nome: string; telefone: string; rua: string; numero: string; bairro: string; complemento: string; troco: string };
-  payment: "pix" | "cartao" | "dinheiro";
-  items: { name: string; qty: number; price: number }[];
-  subtotal: number; fee: number; total: number;
-  number: string;
-};
-
 const paymentLabel = { pix: "Pix", cartao: "Cartão na entrega", dinheiro: "Dinheiro" };
 
 function ConfirmedPage() {
   const navigate = useNavigate();
   const { clear } = useCart();
-  const [order, setOrder] = useState<Order | null>(null);
+  const [order, setOrder] = useState<PersistedOrder | null>(null);
+  const [storePhone, setStorePhone] = useState<string | null>(null);
+  const [storeSettingsError, setStoreSettingsError] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
 
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem("last_order");
-      if (!raw) { navigate({ to: "/" }); return; }
-      setOrder(JSON.parse(raw));
+      if (!raw) {
+        navigate({ to: "/" });
+        return;
+      }
+      setOrder(JSON.parse(raw) as PersistedOrder);
       clear();
-    } catch { navigate({ to: "/" }); }
+    } catch {
+      navigate({ to: "/" });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void getStoreSettingsFn()
+      .then((settings) => setStorePhone(settings.phone))
+      .catch((error) => {
+        console.error("Não foi possível carregar o WhatsApp da loja.", error);
+        setStoreSettingsError("Não foi possível carregar o contato da loja.");
+      });
   }, []);
 
   if (!order) return null;
 
-  const message = encodeURIComponent(
-    `*Novo pedido ${order.number}*\n` +
-    `Cliente: ${order.form.nome} (${order.form.telefone})\n` +
-    `Endereço: ${order.form.rua}, ${order.form.numero} - ${order.form.bairro}` +
-    (order.form.complemento ? ` (${order.form.complemento})` : "") + `\n\n` +
-    order.items.map((i) => `• ${i.qty}x ${i.name} — ${formatBRL(i.price * i.qty)}`).join("\n") +
-    `\n\nSubtotal: ${formatBRL(order.subtotal)}\nEntrega: ${order.fee === 0 ? "Grátis" : formatBRL(order.fee)}\n*Total: ${formatBRL(order.total)}*\n\n` +
-    `Pagamento: ${paymentLabel[order.payment]}` +
-    (order.payment === "dinheiro" && order.form.troco ? ` (troco para ${order.form.troco})` : "")
-  );
-  const whatsappUrl = `https://wa.me/5511999999999?text=${message}`;
+  const messageText = buildOrderWhatsAppMessage(order);
+  const whatsappUrl = storePhone ? buildOrderWhatsAppUrl(storePhone, order) : null;
+
+  const copyOrderMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(messageText);
+      setCopyNotice("Mensagem copiada.");
+    } catch (error) {
+      console.error("Não foi possível copiar a mensagem do pedido.", error);
+      setCopyNotice("Não foi possível copiar a mensagem. Tente novamente.");
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-surface">
+    <div className="min-h-screen bg-background">
+      <Header variant="checkout" />
       <main className="mx-auto max-w-xl px-4 py-10">
         <div className="rounded-3xl border border-border bg-card p-6 text-center shadow-[var(--shadow-soft)]">
           <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-primary text-primary-foreground animate-in zoom-in-50 duration-300">
             <Check className="h-8 w-8" strokeWidth={3} />
           </div>
-          <h1 className="mt-5 text-2xl font-bold tracking-tight">Pedido enviado!</h1>
+          <h1 className="mt-5 text-2xl font-bold tracking-tight">Confira e envie seu pedido</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Seu pedido <strong className="text-foreground">{order.number}</strong> foi enviado para o WhatsApp da loja. Já já confirmamos por lá.
+            O pedido <strong className="text-foreground">{order.number}</strong> foi registrado. Se
+            o WhatsApp não abriu em uma nova aba, use o botão abaixo para abrir a mensagem e
+            enviá-la à loja.
           </p>
 
           <div className="mt-5 rounded-2xl bg-surface p-4 text-left">
-            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Resumo do pedido</h3>
+            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Resumo do pedido
+            </h3>
             <ul className="space-y-1.5 text-sm">
               {order.items.map((i, idx) => (
                 <li key={idx} className="flex justify-between gap-3">
-                  <span className="truncate"><span className="text-muted-foreground">{i.qty}x</span> {i.name}</span>
-                  <span className="shrink-0 font-medium">{formatBRL(i.price * i.qty)}</span>
+                  <span className="truncate">
+                    <span className="text-muted-foreground">{i.qty}x</span> {i.name} ({i.unit})
+                  </span>
+                  <span className="shrink-0 font-medium">{formatBRL(i.lineTotalCents / 100)}</span>
                 </li>
               ))}
             </ul>
             <div className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
-              <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span>{formatBRL(order.subtotal)}</span></div>
-              <div className="flex justify-between text-muted-foreground"><span>Entrega</span><span>{order.fee === 0 ? "Grátis" : formatBRL(order.fee)}</span></div>
-              <div className="flex justify-between pt-1 text-base font-bold"><span>Total</span><span>{formatBRL(order.total)}</span></div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>Subtotal</span>
+                <span>{formatBRL(order.subtotalCents / 100)}</span>
+              </div>
+              {order.discountCents > 0 && (
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Desconto ({order.couponCode})</span>
+                  <span>-{formatBRL(order.discountCents / 100)}</span>
+                </div>
+              )}
+              <div className="flex justify-between pt-1 text-base font-bold">
+                <span>Total</span>
+                <span>{formatBRL(order.totalCents / 100)}</span>
+              </div>
             </div>
           </div>
 
@@ -81,27 +113,62 @@ function ConfirmedPage() {
             <InfoCard icon={<MapPin className="h-4 w-4" />} title="Entrega">
               <p>{order.form.nome}</p>
               <p className="text-muted-foreground">
-                {order.form.rua}, {order.form.numero}<br />
-                {order.form.bairro}{order.form.complemento ? ` · ${order.form.complemento}` : ""}
+                {order.form.rua}, {order.form.numero}
+                <br />
+                {order.form.bairro}
+                {order.form.complemento ? ` · ${order.form.complemento}` : ""}
               </p>
             </InfoCard>
             <InfoCard icon={<CreditCard className="h-4 w-4" />} title="Pagamento">
               <p>{paymentLabel[order.payment]}</p>
-              {order.payment === "dinheiro" && order.form.troco && (
-                <p className="text-muted-foreground">Troco para {order.form.troco}</p>
+              {order.payment === "dinheiro" && (
+                <p className="text-muted-foreground">
+                  {order.cashChangeMode === "none"
+                    ? "Não precisa de troco"
+                    : `Troco para ${formatBRL((order.cashAmountCents ?? 0) / 100)}`}
+                </p>
               )}
             </InfoCard>
           </div>
 
           <div className="mt-6 space-y-2">
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground transition hover:opacity-90"
-            >
-              <MessageCircle className="h-4 w-4" /> Abrir WhatsApp
-            </a>
+            {whatsappUrl ? (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground transition hover:opacity-90"
+              >
+                <MessageCircle className="h-4 w-4" /> Abrir WhatsApp e enviar pedido
+              </a>
+            ) : (
+              <div className="rounded-xl border border-primary/30 bg-primary-soft p-3 text-left">
+                <p className="text-sm font-semibold">
+                  {storeSettingsError ||
+                    (storePhone === null
+                      ? "Carregando o contato da loja..."
+                      : "O WhatsApp da loja ainda não foi configurado.")}
+                </p>
+                {storePhone === "" && (
+                  <p className="mt-1 text-xs">
+                    O pedido está registrado, mas não foi enviado. Você pode copiar a mensagem e
+                    encaminhá-la quando tiver o contato.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void copyOrderMessage()}
+                  className="mt-3 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground"
+                >
+                  <Copy className="h-4 w-4" /> Copiar mensagem do pedido
+                </button>
+                {copyNotice && (
+                  <p className="mt-2 text-xs" role="status">
+                    {copyNotice}
+                  </p>
+                )}
+              </div>
+            )}
             <Link
               to="/"
               className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-border bg-card text-sm font-semibold text-foreground transition hover:bg-surface"
@@ -115,7 +182,15 @@ function ConfirmedPage() {
   );
 }
 
-function InfoCard({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+function InfoCard({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="rounded-2xl border border-border bg-card p-3 text-sm">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">

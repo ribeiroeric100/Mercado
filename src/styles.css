@@ -42,47 +42,52 @@
 :root {
   --radius: 0.875rem;
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.18 0.01 250);
+  --background: oklch(0.965 0.02 91);
+  --foreground: oklch(0.2 0.02 145);
 
-  --surface: oklch(0.985 0.003 250);
+  --surface: oklch(0.93 0.02 91);
 
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.01 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.01 250);
+  --card: oklch(0.995 0.003 92);
+  --card-foreground: oklch(0.2 0.02 145);
+  --popover: oklch(0.995 0.003 92);
+  --popover-foreground: oklch(0.2 0.02 145);
 
-  /* Fresh grocery green */
-  --primary: oklch(0.62 0.16 150);
+  --primary: oklch(0.36 0.1 151);
   --primary-foreground: oklch(0.99 0 0);
-  --primary-soft: oklch(0.96 0.04 150);
+  --primary-soft: oklch(0.86 0.18 92);
 
-  --secondary: oklch(0.97 0.004 250);
-  --secondary-foreground: oklch(0.22 0.01 250);
+  --secondary: oklch(0.94 0.018 92);
+  --secondary-foreground: oklch(0.22 0.02 145);
 
-  --muted: oklch(0.965 0.004 250);
-  --muted-foreground: oklch(0.5 0.01 250);
+  --muted: oklch(0.94 0.018 92);
+  --muted-foreground: oklch(0.47 0.02 145);
 
-  --accent: oklch(0.96 0.04 150);
-  --accent-foreground: oklch(0.32 0.12 150);
+  --accent: oklch(0.86 0.18 92);
+  --accent-foreground: oklch(0.2 0.02 145);
 
   --destructive: oklch(0.6 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
 
-  --border: oklch(0.92 0.005 250);
-  --input: oklch(0.92 0.005 250);
-  --ring: oklch(0.62 0.16 150);
+  --border: oklch(0.86 0.025 92);
+  --input: oklch(0.63 0.012 92);
+  --ring: oklch(0.36 0.1 151);
 }
 
 @layer base {
   * {
     border-color: var(--color-border);
   }
-  html, body {
+  html,
+  body {
     background-color: var(--color-background);
     color: var(--color-foreground);
     -webkit-font-smoothing: antialiased;
     font-family: var(--font-sans);
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: Georgia, Cambria, "Times New Roman", serif;
   }
   ::selection {
     background: var(--primary-soft);
@@ -91,7 +96,9 @@
 }
 
 @utility no-scrollbar {
-  &::-webkit-scrollbar { display: none; }
+  &::-webkit-scrollbar {
+    display: none;
+  }
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
