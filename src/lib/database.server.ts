@@ -100,6 +100,7 @@ const sqliteSchema = `
     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
     product_id TEXT NOT NULL,
     product_name TEXT NOT NULL,
+    category TEXT,
     unit TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
@@ -184,6 +185,7 @@ const postgresSchema = [
     order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
     product_id TEXT NOT NULL,
     product_name TEXT NOT NULL,
+    category TEXT,
     unit TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
@@ -204,6 +206,10 @@ export function initializeSqliteDatabase(db: DatabaseSync): void {
   const bannerColumns = db.prepare("PRAGMA table_info(banners)").all() as { name: string }[];
   if (!bannerColumns.some((column) => column.name === "mobile_image_data_url")) {
     db.exec("ALTER TABLE banners ADD COLUMN mobile_image_data_url TEXT");
+  }
+  const orderItemColumns = db.prepare("PRAGMA table_info(order_items)").all() as { name: string }[];
+  if (!orderItemColumns.some((column) => column.name === "category")) {
+    db.exec("ALTER TABLE order_items ADD COLUMN category TEXT");
   }
 }
 
@@ -344,6 +350,7 @@ class PostgresDatabase implements SqlDatabase {
     await this.pool.query(
       "ALTER TABLE banners ADD COLUMN IF NOT EXISTS mobile_image_data_url TEXT",
     );
+    await this.pool.query("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS category TEXT");
   }
 }
 

@@ -7,8 +7,21 @@ import {
   OrderManagementError,
   updateManagedOrderStatus,
 } from "../orders.server";
+import { getDashboardReport } from "../dashboard.server";
 
-const emptySchema = z.object({});
+const orderDateRangeSchema = z
+  .object({
+    from: z.string().datetime().nullable(),
+    to: z.string().datetime().nullable(),
+  })
+  .refine(
+    (range) => (range.from === null) === (range.to === null),
+    "Informe o início e o fim do período.",
+  );
+
+const dashboardPeriodSchema = z.object({
+  period: z.enum(["daily", "weekly", "monthly"]),
+});
 
 const statusSchema = z.object({
   orderNumber: z.string().regex(/^VM-[A-F0-9]{10}$/),
@@ -16,10 +29,18 @@ const statusSchema = z.object({
 });
 
 export const listOrdersForAdminFn = createServerFn({ method: "POST" })
-  .validator(emptySchema)
-  .handler(async () => {
+  .validator(orderDateRangeSchema)
+  .handler(async ({ data }) => {
     await assertAdminSession();
-    return listManagedOrders(getDatabase());
+    const range = data.from && data.to ? { from: data.from, to: data.to } : undefined;
+    return listManagedOrders(getDatabase(), range);
+  });
+
+export const getDashboardReportFn = createServerFn({ method: "POST" })
+  .validator(dashboardPeriodSchema)
+  .handler(async ({ data }) => {
+    await assertAdminSession();
+    return getDashboardReport(data.period, getDatabase());
   });
 
 export const updateOrderStatusFn = createServerFn({ method: "POST" })

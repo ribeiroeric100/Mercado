@@ -3,9 +3,10 @@ import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { logoutAdminFn } from "@/lib/api/admin-auth.functions";
 
-export type AdminSection = "orders" | "products" | "banners" | "settings";
+export type AdminSection = "dashboard" | "orders" | "products" | "banners" | "settings";
 
 const links: { view: AdminSection; label: string }[] = [
+  { view: "dashboard", label: "Dashboard" },
   { view: "orders", label: "Pedidos" },
   { view: "products", label: "Produtos" },
   { view: "banners", label: "Banners e cupons" },
@@ -15,7 +16,9 @@ const links: { view: AdminSection; label: string }[] = [
 export function AdminNavigation({ active }: { active: AdminSection }) {
   return (
     <aside className="print:hidden hidden min-h-screen flex-col bg-primary px-6 py-8 text-primary-foreground lg:flex">
-      <div className="mb-12 font-serif text-2xl font-bold">Verdemar</div>
+      <div className="mb-12">
+        <img src="/logo-verdemar.png" alt="Verdemar" className="h-auto w-52 max-w-full" />
+      </div>
       <nav aria-label="Navegação do painel" className="space-y-2">
         {links.map((link) => (
           <Link

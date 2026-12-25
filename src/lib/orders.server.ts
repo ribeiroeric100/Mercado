@@ -147,19 +147,20 @@ export async function createOrder(
   const couponCode = input.couponCode.trim().toUpperCase() || null;
 
   return db.transaction(async (transaction) => {
-    const orderItems: PersistedOrder["items"] = [];
+    const orderItems: (PersistedOrder["items"][number] & { category: string })[] = [];
     let subtotalCents = 0;
 
     for (const [productId, qty] of quantities) {
       const { rows } = await transaction.query<{
         id: string;
         name: string;
+        category: string;
         unit: string;
         price_cents: number;
         promo_price_cents: number | null;
         stock: number | null;
       }>(
-        `SELECT id, name, unit, price_cents, promo_price_cents, stock
+        `SELECT id, name, category, unit, price_cents, promo_price_cents, stock
            FROM products WHERE id = $1 AND active = 1`,
         [productId],
       );
@@ -184,6 +185,7 @@ export async function createOrder(
       orderItems.push({
         productId,
         name: product.name,
+        category: product.category,
         unit: product.unit,
         qty,
         unitPriceCents,
@@ -296,12 +298,13 @@ export async function createOrder(
     for (const item of orderItems) {
       await transaction.query(
         `INSERT INTO order_items (
-        order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        order_id, product_id, product_name, category, unit, quantity, unit_price_cents, line_total_cents
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           orderId,
           item.productId,
           item.name,
+          item.category,
           item.unit,
           item.qty,
           item.unitPriceCents,
@@ -334,7 +337,13 @@ const orderStatuses: OrderStatus[] = [
   "cancelado",
 ];
 
-export async function listManagedOrders(db: SqlDatabase): Promise<ManagedOrder[]> {
+export async function listManagedOrders(
+  db: SqlDatabase,
+  range?: { from: string; to: string },
+): Promise<ManagedOrder[]> {
+  const dateCondition = range ? "WHERE created_at >= $1 AND created_at < $2" : "";
+  const dateValues = range ? [range.from, range.to] : [];
+  const resultLimit = range ? "" : "LIMIT 200";
   const { rows } = await db.query<{
     id: number | string;
     order_number: string;
@@ -358,12 +367,12 @@ export async function listManagedOrders(db: SqlDatabase): Promise<ManagedOrder[]
               neighborhood, address_complement, payment, cash_change_mode,
               cash_amount_cents, subtotal_cents, discount_cents, total_cents,
               coupon_code, status, created_at
-       FROM orders ORDER BY created_at DESC, id DESC LIMIT 200`,
+       FROM orders ${dateCondition} ORDER BY created_at DESC, id DESC ${resultLimit}`,
+    dateValues,
   );
   if (rows.length === 0) return [];
 
-  const placeholders = rows.map((_, index) => `$${index + 1}`).join(", ");
-  const itemResults = await db.query<{
+  type OrderItemRow = {
     order_id: number | string;
     product_id: string;
     product_name: string;
@@ -371,13 +380,20 @@ export async function listManagedOrders(db: SqlDatabase): Promise<ManagedOrder[]
     quantity: number;
     unit_price_cents: number;
     line_total_cents: number;
-  }>(
-    `SELECT order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
-     FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
-    rows.map((row) => row.id),
-  );
-  const itemsByOrder = new Map<string, typeof itemResults.rows>();
-  for (const item of itemResults.rows) {
+  };
+  const orderItems: OrderItemRow[] = [];
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const orderIds = rows.slice(offset, offset + 500).map((row) => row.id);
+    const placeholders = orderIds.map((_, index) => `$${index + 1}`).join(", ");
+    const itemResults = await db.query<OrderItemRow>(
+      `SELECT order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
+       FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
+      orderIds,
+    );
+    orderItems.push(...itemResults.rows);
+  }
+  const itemsByOrder = new Map<string, OrderItemRow[]>();
+  for (const item of orderItems) {
     const key = String(item.order_id);
     const items = itemsByOrder.get(key) ?? [];
     items.push(item);

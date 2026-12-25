@@ -153,6 +153,43 @@ test("confirmação mantém os botões de WhatsApp e de retorno ao site", async 
   await expect(page.getByRole("link", { name: "Voltar ao site" })).toHaveAttribute("href", "/");
 });
 
+test("dashboard agrega vendas e pedidos podem ser filtrados por dia e ano", async ({ page }) => {
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
+  await addProductAndOpenCheckout(page);
+  await fillCheckout(page);
+  await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+
+  const adminPage = await page.context().newPage();
+  await loginAsAdmin(adminPage);
+  await expect(adminPage.getByRole("img", { name: "Verdemar" })).toHaveAttribute(
+    "src",
+    "/logo-verdemar.png",
+  );
+  await adminPage.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await expect(adminPage.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(adminPage.getByText("Faturamento", { exact: true }).first()).toBeVisible();
+  const beverages = adminPage.getByRole("heading", { name: "Bebidas" }).locator("..");
+  await expect(beverages.getByText("Refrigerante E2E")).toBeVisible();
+  await expect(beverages.getByText(/\d+ vendidos/)).toBeVisible();
+
+  await adminPage.getByRole("button", { name: "Semanal" }).click();
+  await expect(adminPage.getByRole("heading", { name: "Por semana" })).toBeVisible();
+  await adminPage.getByRole("button", { name: "Mensal" }).click();
+  await expect(adminPage.getByRole("heading", { name: "Por mês" })).toBeVisible();
+
+  await adminPage.getByRole("link", { name: "Pedidos", exact: true }).click();
+  await adminPage.getByLabel("Filtrar pedidos por período").selectOption("year");
+  await expect(adminPage.getByText("Cliente de Teste").first()).toBeVisible();
+  await adminPage.getByLabel("Filtrar pedidos por período").selectOption("day");
+  await expect(adminPage.getByLabel("Escolher dia dos pedidos")).toBeVisible();
+  await expect(adminPage.getByText("Cliente de Teste").first()).toBeVisible();
+});
+
 test("permite ativar avisos push no dispositivo do administrador", async ({ page }) => {
   await page.addInitScript((savedSubscription) => {
     const subscription = {

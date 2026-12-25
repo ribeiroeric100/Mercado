@@ -78,6 +78,7 @@ const backupTables = {
     "order_id",
     "product_id",
     "product_name",
+    "category",
     "unit",
     "quantity",
     "unit_price_cents",

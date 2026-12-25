@@ -1,5 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   Bell,
   ImagePlus,
   Pencil,
@@ -11,9 +21,21 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { z } from "zod";
-import { listOrdersForAdminFn, updateOrderStatusFn } from "@/lib/api/orders-admin.functions";
+import {
+  getDashboardReportFn,
+  listOrdersForAdminFn,
+  updateOrderStatusFn,
+} from "@/lib/api/orders-admin.functions";
 import { getAdminSessionFn } from "@/lib/api/admin-auth.functions";
 import { AdminLogin } from "@/components/admin/AdminLogin";
 import { AdminMobileNavigation, AdminNavigation } from "@/components/admin/AdminNavigation";
@@ -29,11 +51,12 @@ import {
 } from "@/lib/api/products.functions";
 import { useCart } from "@/lib/cart";
 import { categories, formatBRL, type Product } from "@/lib/products";
+import type { DashboardCategory, DashboardPeriod, DashboardReport } from "@/lib/dashboard.server";
 import type { ManagedOrder, OrderStatus } from "@/lib/order-types";
 
 export const Route = createFileRoute("/painel")({
   validateSearch: z.object({
-    view: z.enum(["products", "orders", "banners", "coupons", "settings"]).optional(),
+    view: z.enum(["dashboard", "products", "orders", "banners", "coupons", "settings"]).optional(),
   }),
   loader: async () => ({ authenticated: await getAdminSessionFn() }),
   head: () => ({
@@ -97,6 +120,7 @@ function draftFromProduct(product: Product): ProductDraft {
 
 function ProductManagementPage() {
   const { view = "products" } = Route.useSearch();
+  if (view === "dashboard") return <SalesDashboardPage />;
   if (view === "orders") return <OrderManagementPage />;
   if (view === "banners") return <BannerManagementPage />;
   if (view === "coupons") return <CouponManagementPage />;
@@ -617,6 +641,363 @@ function ProductManagementContent() {
   );
 }
 
+const dashboardCategories: { id: DashboardCategory; label: string }[] = [
+  { id: "hortifruti", label: "Hortifruti" },
+  { id: "carnes", label: "Açougue" },
+  { id: "padaria", label: "Padaria" },
+  { id: "laticinios", label: "Frios e laticínios" },
+  { id: "mercearia", label: "Mercearia" },
+  { id: "bebidas", label: "Bebidas" },
+  { id: "limpeza", label: "Limpeza" },
+];
+
+function getBrazilDateKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function moveDateKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function mondayDateKey(dateKey: string): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
+function formatBrazilDate(dateKey: string): string {
+  return new Date(`${dateKey}T12:00:00-03:00`).toLocaleDateString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+  });
+}
+
+function getOrderDateRange(
+  mode: "all" | "day" | "year",
+  selectedDay: string,
+  selectedYear: string,
+): { from: string; to: string } | null {
+  if (mode === "day" && selectedDay) {
+    const nextDay = moveDateKey(selectedDay, 1);
+    return {
+      from: new Date(`${selectedDay}T00:00:00-03:00`).toISOString(),
+      to: new Date(`${nextDay}T00:00:00-03:00`).toISOString(),
+    };
+  }
+  const year = Number(selectedYear);
+  const currentYear = Number(getBrazilDateKey().slice(0, 4));
+  if (mode === "year" && /^\d{4}$/.test(selectedYear) && year >= 2000 && year <= currentYear) {
+    const nextYear = String(year + 1);
+    return {
+      from: new Date(`${selectedYear}-01-01T00:00:00-03:00`).toISOString(),
+      to: new Date(`${nextYear}-01-01T00:00:00-03:00`).toISOString(),
+    };
+  }
+  return null;
+}
+
+function SalesDashboardPage() {
+  const [period, setPeriod] = useState<DashboardPeriod>("daily");
+  const [report, setReport] = useState<DashboardReport | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [pageError, setPageError] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+
+  const refreshReport = useCallback(async () => {
+    setPageError("");
+    try {
+      setReport(await getDashboardReportFn({ data: { period } }));
+    } catch (error) {
+      console.error("Não foi possível carregar o faturamento do painel.", error);
+      setPageError("Não foi possível carregar os dados de faturamento. Tente atualizar.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [period]);
+
+  useEffect(() => {
+    void refreshReport();
+  }, [refreshReport]);
+
+  const chartData = useMemo(() => {
+    if (!report) return [];
+    const today = getBrazilDateKey();
+    const keys: string[] = [];
+    const bucketByDay = new Map<string, string>();
+
+    if (period === "daily") {
+      for (let offset = 13; offset >= 0; offset -= 1) {
+        const key = moveDateKey(today, -offset);
+        keys.push(key);
+        bucketByDay.set(key, key);
+      }
+    } else if (period === "weekly") {
+      const currentWeek = mondayDateKey(today);
+      for (let offset = 11; offset >= 0; offset -= 1) {
+        keys.push(moveDateKey(currentWeek, -offset * 7));
+      }
+      for (const day of report.dailyRevenue) {
+        bucketByDay.set(day.date, mondayDateKey(day.date));
+      }
+    } else {
+      const firstMonth = new Date(`${today.slice(0, 7)}-01T00:00:00.000Z`);
+      firstMonth.setUTCMonth(firstMonth.getUTCMonth() - 11);
+      for (let offset = 0; offset < 12; offset += 1) {
+        const month = new Date(firstMonth);
+        month.setUTCMonth(firstMonth.getUTCMonth() + offset);
+        keys.push(month.toISOString().slice(0, 7));
+      }
+      for (const day of report.dailyRevenue) {
+        bucketByDay.set(day.date, day.date.slice(0, 7));
+      }
+    }
+
+    const totals = new Map<string, { revenueCents: number; orders: number }>();
+    for (const day of report.dailyRevenue) {
+      const bucket = bucketByDay.get(day.date) ?? day.date;
+      const current = totals.get(bucket) ?? { revenueCents: 0, orders: 0 };
+      totals.set(bucket, {
+        revenueCents: current.revenueCents + day.revenueCents,
+        orders: current.orders + day.orders,
+      });
+    }
+    return keys.map((key) => {
+      const totalsForKey = totals.get(key) ?? { revenueCents: 0, orders: 0 };
+      const dateLabel =
+        period === "monthly"
+          ? new Date(`${key}-01T12:00:00.000Z`).toLocaleDateString("pt-BR", {
+              month: "short",
+              year: "2-digit",
+              timeZone: "UTC",
+            })
+          : period === "weekly"
+            ? formatBrazilDate(key)
+            : formatBrazilDate(key).slice(0, 5);
+      return { key, dateLabel, ...totalsForKey };
+    });
+  }, [period, report]);
+
+  useEffect(() => {
+    setSelectedIndex(Math.max(0, chartData.length - 1));
+  }, [chartData]);
+
+  const totalRevenueCents = chartData.reduce((sum, item) => sum + item.revenueCents, 0);
+  const totalOrders = chartData.reduce((sum, item) => sum + item.orders, 0);
+  const selectedBar = chartData[selectedIndex];
+  const rangeLabel =
+    report && chartData.length
+      ? `${formatBrazilDate(report.startDate)} a ${formatBrazilDate(report.endDate)}`
+      : "";
+
+  return (
+    <div className="min-h-screen bg-background lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
+      <AdminNavigation active="dashboard" />
+      <main className="min-w-0 px-4 py-5 sm:px-7 sm:py-8 lg:px-10 lg:py-10">
+        <div className="mx-auto max-w-7xl">
+          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary">Painel</p>
+              <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Dashboard</h1>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Vendas e produtos mais pedidos no período selecionado.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshReport()}
+              disabled={isLoading}
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-surface disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+              Atualizar
+            </button>
+          </header>
+
+          <AdminMobileNavigation active="dashboard" />
+
+          <section aria-label="Período do faturamento" className="mb-4 flex flex-wrap gap-2">
+            {(
+              [
+                ["daily", "Diário"],
+                ["weekly", "Semanal"],
+                ["monthly", "Mensal"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={period === value}
+                onClick={() => setPeriod(value)}
+                className={`h-11 rounded-lg border px-5 text-sm font-semibold transition ${
+                  period === value
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-foreground hover:bg-surface"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </section>
+
+          {pageError && (
+            <p
+              className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+              role="alert"
+            >
+              {pageError}
+            </p>
+          )}
+
+          <p className="mb-4 text-sm text-muted-foreground">
+            {rangeLabel}
+            {rangeLabel ? " · " : ""}
+            Receita de pedidos não cancelados
+          </p>
+
+          <section className="mb-5 grid gap-3 md:grid-cols-3">
+            {[
+              { label: "Faturamento", value: formatBRL(totalRevenueCents / 100) },
+              { label: "Pedidos", value: totalOrders.toLocaleString("pt-BR") },
+              {
+                label: "Média por pedido",
+                value: formatBRL(totalOrders ? totalRevenueCents / totalOrders / 100 : 0),
+              },
+            ].map((metric) => (
+              <article key={metric.label} className="rounded-xl border border-border bg-card p-5">
+                <p className="text-sm text-muted-foreground">{metric.label}</p>
+                <p className="mt-2 text-2xl font-bold">{metric.value}</p>
+              </article>
+            ))}
+          </section>
+
+          <section className="mb-6 rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h2 className="text-lg font-bold">
+              {period === "daily" ? "Por dia" : period === "weekly" ? "Por semana" : "Por mês"}
+            </h2>
+            {selectedBar && (
+              <p className="mt-2 font-semibold">
+                {period === "weekly" ? `Semana de ${selectedBar.dateLabel}` : selectedBar.dateLabel}
+                : {formatBRL(selectedBar.revenueCents / 100)} em{" "}
+                {selectedBar.orders.toLocaleString("pt-BR")} pedidos
+              </p>
+            )}
+            <div
+              className="mt-4 h-72 w-full sm:h-96"
+              role="img"
+              aria-label="Gráfico de faturamento"
+            >
+              {isLoading ? (
+                <p className="grid h-full place-items-center text-sm text-muted-foreground">
+                  Carregando faturamento...
+                </p>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={chartData}
+                    margin={{ top: 12, right: 12, left: 8, bottom: 4 }}
+                    onClick={(event) => {
+                      if (typeof event?.activeTooltipIndex === "number") {
+                        setSelectedIndex(event.activeTooltipIndex);
+                      }
+                    }}
+                  >
+                    <CartesianGrid vertical={false} stroke="var(--border)" />
+                    <XAxis dataKey="dateLabel" tick={{ fontSize: 12 }} />
+                    <YAxis
+                      width={76}
+                      tick={{ fontSize: 11 }}
+                      tickFormatter={(value: number) =>
+                        value === 0 ? "0" : formatBRL(value / 100)
+                      }
+                    />
+                    <Tooltip
+                      formatter={(value) => [formatBRL(Number(value ?? 0) / 100), "Faturamento"]}
+                      labelFormatter={(_label, payload) => {
+                        const dateKey = payload[0]?.payload?.key;
+                        if (typeof dateKey !== "string") return "";
+                        return period === "monthly"
+                          ? new Date(`${dateKey}-01T12:00:00.000Z`).toLocaleDateString("pt-BR", {
+                              month: "long",
+                              year: "numeric",
+                              timeZone: "UTC",
+                            })
+                          : formatBrazilDate(dateKey);
+                      }}
+                    />
+                    <Bar dataKey="revenueCents" radius={[4, 4, 0, 0]} cursor="pointer">
+                      {chartData.map((item, index) => (
+                        <Cell
+                          key={item.key}
+                          fill={index === selectedIndex ? "var(--primary)" : "var(--chart-1)"}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </section>
+
+          <section aria-labelledby="top-products-heading">
+            <h2 id="top-products-heading" className="mb-4 text-xl font-bold">
+              Mais vendidos por categoria
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {dashboardCategories.map((category) => {
+                const products =
+                  report?.topProducts
+                    .filter((product) => product.category === category.id)
+                    .slice(0, 5) ?? [];
+                return (
+                  <article
+                    key={category.id}
+                    className="rounded-xl border border-border bg-card p-4 sm:p-5"
+                  >
+                    <h3 className="text-base font-bold">{category.label}</h3>
+                    {products.length ? (
+                      <ol className="mt-3 space-y-3">
+                        {products.map((product, index) => (
+                          <li
+                            key={`${product.productId}-${product.name}`}
+                            className="flex items-start justify-between gap-3 text-sm"
+                          >
+                            <span className="min-w-0">
+                              <span className="mr-2 font-semibold text-primary">{index + 1}.</span>
+                              {product.name}
+                              <span className="mt-0.5 block pl-5 text-xs text-muted-foreground">
+                                {product.quantity.toLocaleString("pt-BR")} vendidos
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-semibold">
+                              {formatBRL(product.revenueCents / 100)}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p className="mt-3 text-sm text-muted-foreground">
+                        Nenhuma venda neste período.
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 const orderStatusLabels: Record<OrderStatus, string> = {
   novo: "Novo",
   separando: "Separando",
@@ -635,6 +1016,9 @@ function OrderManagementPage() {
   const [orders, setOrders] = useState<ManagedOrder[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | OrderStatus>("todos");
+  const [dateMode, setDateMode] = useState<"all" | "day" | "year">("all");
+  const [selectedDay, setSelectedDay] = useState(getBrazilDateKey());
+  const [selectedYear, setSelectedYear] = useState(getBrazilDateKey().slice(0, 4));
   const [pageError, setPageError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -647,7 +1031,17 @@ function OrderManagementPage() {
     setPageError("");
     setIsRefreshing(true);
     try {
-      const currentOrders = await listOrdersForAdminFn({ data: {} });
+      const range = getOrderDateRange(dateMode, selectedDay, selectedYear);
+      if (dateMode !== "all" && !range) {
+        setOrders([]);
+        setPageError(
+          dateMode === "day" ? "Escolha um dia válido para filtrar." : "Informe um ano válido.",
+        );
+        return;
+      }
+      const currentOrders = await listOrdersForAdminFn({
+        data: { from: range?.from ?? null, to: range?.to ?? null },
+      });
       if (knownOrderNumbers.current) {
         const newCount = currentOrders.filter(
           (order) => order.status === "novo" && !knownOrderNumbers.current?.has(order.number),
@@ -664,7 +1058,7 @@ function OrderManagementPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [dateMode, selectedDay, selectedYear]);
 
   useEffect(() => {
     void refreshOrders();
@@ -812,6 +1206,62 @@ function OrderManagementPage() {
                   ))}
                 </select>
               </div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-end gap-3">
+              <label className="block min-w-48">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  Período dos pedidos
+                </span>
+                <select
+                  value={dateMode}
+                  onChange={(event) => {
+                    knownOrderNumbers.current = null;
+                    setDateMode(event.target.value as "all" | "day" | "year");
+                  }}
+                  aria-label="Filtrar pedidos por período"
+                  className={inputClass}
+                >
+                  <option value="all">Mais recentes</option>
+                  <option value="day">Dia específico</option>
+                  <option value="year">Ano inteiro</option>
+                </select>
+              </label>
+              {dateMode === "day" && (
+                <label className="block min-w-48">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Dia
+                  </span>
+                  <input
+                    type="date"
+                    value={selectedDay}
+                    onChange={(event) => {
+                      knownOrderNumbers.current = null;
+                      setSelectedDay(event.target.value);
+                    }}
+                    aria-label="Escolher dia dos pedidos"
+                    className={inputClass}
+                  />
+                </label>
+              )}
+              {dateMode === "year" && (
+                <label className="block min-w-36">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Ano
+                  </span>
+                  <input
+                    type="number"
+                    min="2000"
+                    max="9999"
+                    value={selectedYear}
+                    onChange={(event) => {
+                      knownOrderNumbers.current = null;
+                      setSelectedYear(event.target.value);
+                    }}
+                    aria-label="Escolher ano dos pedidos"
+                    className={inputClass}
+                  />
+                </label>
+              )}
             </div>
           </section>
 
