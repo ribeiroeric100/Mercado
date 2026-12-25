@@ -80,7 +80,7 @@ export const saveBannerFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      return { ok: true as const, banner: saveBanner(getDatabase(), data.banner) };
+      return { ok: true as const, banner: await saveBanner(getDatabase(), data.banner) };
     } catch (error) {
       if (error instanceof StoreManagementError) {
         return { ok: false as const, errorCode: error.code };
@@ -94,7 +94,7 @@ export const deleteBannerFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      deleteBanner(getDatabase(), data.id);
+      await deleteBanner(getDatabase(), data.id);
       return { ok: true as const };
     } catch (error) {
       if (error instanceof StoreManagementError) {
@@ -116,7 +116,7 @@ export const saveCouponFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      return { ok: true as const, coupon: saveCoupon(getDatabase(), data.coupon) };
+      return { ok: true as const, coupon: await saveCoupon(getDatabase(), data.coupon) };
     } catch (error) {
       if (error instanceof StoreManagementError) {
         return { ok: false as const, errorCode: error.code };
@@ -130,7 +130,7 @@ export const setCouponActiveFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      setCouponActive(getDatabase(), data.code, data.active);
+      await setCouponActive(getDatabase(), data.code, data.active);
       return { ok: true as const };
     } catch (error) {
       if (error instanceof StoreManagementError) {
@@ -145,7 +145,7 @@ export const saveStoreSettingsFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      return { ok: true as const, settings: saveStoreSettings(getDatabase(), data.settings) };
+      return { ok: true as const, settings: await saveStoreSettings(getDatabase(), data.settings) };
     } catch (error) {
       if (error instanceof StoreManagementError) {
         return { ok: false as const, errorCode: error.code };

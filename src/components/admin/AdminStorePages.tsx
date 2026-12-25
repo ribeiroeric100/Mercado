@@ -12,7 +12,7 @@ import {
   setCouponActiveFn,
 } from "@/lib/api/store-management.functions";
 import { changeAdminPinFn } from "@/lib/api/admin-auth.functions";
-import { downloadDatabaseBackupFn } from "@/lib/api/admin-data.functions";
+import { downloadDatabaseBackupFn, restoreDatabaseBackupFn } from "@/lib/api/admin-data.functions";
 import {
   deleteAdminPushSubscriptionFn,
   getAdminPushPublicKeyFn,
@@ -32,6 +32,7 @@ import { AdminMobileNavigation, AdminNavigation } from "./AdminNavigation";
 const fieldClass =
   "h-11 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary-soft";
 const bannerImageLimit = 3_145_728;
+const databaseBackupLimit = 25 * 1024 * 1024;
 
 const emptyBanner = {
   title: "",
@@ -1268,6 +1269,8 @@ function AdminPushSettings() {
 
 function DatabaseBackup() {
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -1298,12 +1301,75 @@ function DatabaseBackup() {
     }
   };
 
+  const selectRestoreFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setError("");
+    setNotice("");
+    if (file && (!file.name.toLowerCase().endsWith(".sqlite") || file.size > databaseBackupLimit)) {
+      setRestoreFile(null);
+      event.target.value = "";
+      setError("Escolha um arquivo .sqlite válido de até 25 MB.");
+      return;
+    }
+    setRestoreFile(file);
+  };
+
+  const restoreBackup = async () => {
+    if (!restoreFile) return;
+    if (
+      !window.confirm(
+        "Restaurar este backup substituirá todos os dados atuais do sistema. Deseja continuar?",
+      )
+    ) {
+      return;
+    }
+
+    setIsRestoring(true);
+    setError("");
+    setNotice("");
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () =>
+          reject(reader.error ?? new Error("Não foi possível ler o arquivo de backup."));
+        reader.onload = () => {
+          if (typeof reader.result !== "string") {
+            reject(new Error("O arquivo de backup não pôde ser lido."));
+            return;
+          }
+          const separator = reader.result.indexOf(",");
+          if (separator < 0) {
+            reject(new Error("O arquivo de backup tem um formato inválido."));
+            return;
+          }
+          resolve(reader.result.slice(separator + 1));
+        };
+        reader.readAsDataURL(restoreFile);
+      });
+      const result = await restoreDatabaseBackupFn({ data: { contentBase64 } });
+      if (!result.ok) {
+        setError("O arquivo não é um backup do sistema válido ou está danificado.");
+        return;
+      }
+      setRestoreFile(null);
+      setNotice("Banco restaurado. Os dados agora correspondem ao backup selecionado.");
+    } catch (restoreError) {
+      console.error("Não foi possível restaurar o banco de dados.", restoreError);
+      setError(
+        "A restauração não foi concluída. Confira se o painel continua acessível antes de tentar novamente.",
+      );
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
   return (
     <section className="mt-5 rounded-xl border border-border bg-card p-4 sm:p-5">
       <h2 className="text-lg font-semibold">Backup do sistema</h2>
       <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
         Baixe uma cópia do banco de dados. O arquivo contém dados pessoais de clientes; guarde-o em
-        local protegido. As chaves de assinatura push do servidor devem ser preservadas à parte.
+        local protegido. Restaurar um backup substitui todos os dados atuais. As chaves de
+        assinatura push do servidor devem ser preservadas à parte.
       </p>
       {error && (
         <p className="mt-3 text-sm text-destructive" role="alert">
@@ -1315,14 +1381,41 @@ function DatabaseBackup() {
           {notice}
         </p>
       )}
-      <button
-        type="button"
-        onClick={() => void downloadBackup()}
-        disabled={isDownloading}
-        className="mt-4 inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-      >
-        {isDownloading ? "Gerando backup..." : "Baixar backup do banco"}
-      </button>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void downloadBackup()}
+          disabled={isDownloading}
+          className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+        >
+          {isDownloading ? "Gerando backup..." : "Baixar backup do banco"}
+        </button>
+        <label className="inline-flex h-11 cursor-pointer items-center rounded-lg border border-border px-4 text-sm font-semibold hover:bg-surface">
+          Selecionar backup (.sqlite)
+          <input
+            type="file"
+            accept=".sqlite,application/vnd.sqlite3,application/x-sqlite3"
+            aria-label="Arquivo de backup do banco"
+            onChange={selectRestoreFile}
+            className="sr-only"
+          />
+        </label>
+        {restoreFile && (
+          <>
+            <span className="max-w-full truncate text-xs text-muted-foreground">
+              {restoreFile.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => void restoreBackup()}
+              disabled={isRestoring}
+              className="inline-flex h-11 items-center rounded-lg border border-destructive px-4 text-sm font-semibold text-destructive disabled:opacity-60"
+            >
+              {isRestoring ? "Restaurando..." : "Restaurar banco"}
+            </button>
+          </>
+        )}
+      </div>
     </section>
   );
 }

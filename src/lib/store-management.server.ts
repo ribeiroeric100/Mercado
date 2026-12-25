@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { SqlDatabase } from "./database.server";
 import { getDatabase } from "./orders.server";
 import { isValidImageDataUrl } from "./image-validation.server";
 import type { ManagedBanner, ManagedCoupon, OpeningHours, StoreSettings } from "./store-types";
@@ -73,27 +73,26 @@ function normalizeDestination(value: string): string {
   throw new StoreManagementError("invalid_banner");
 }
 
-export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBanner[] {
+export async function listActiveBanners(db: SqlDatabase = getDatabase()): Promise<ManagedBanner[]> {
   const now = new Date().toISOString();
-  const rows = db
-    .prepare(
-      `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
+  const { rows } = await db.query<{
+    id: string;
+    title: string;
+    image_data_url: string;
+    mobile_image_data_url: string | null;
+    destination: string;
+    starts_at: string | null;
+    ends_at: string | null;
+    active: number;
+  }>(
+    `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
        FROM banners
        WHERE active = 1
-         AND (starts_at IS NULL OR starts_at <= ?)
-         AND (ends_at IS NULL OR ends_at >= ?)
+         AND (starts_at IS NULL OR starts_at <= $1)
+         AND (ends_at IS NULL OR ends_at >= $2)
        ORDER BY created_at DESC LIMIT 10`,
-    )
-    .all(now, now) as {
-    id: string;
-    title: string;
-    image_data_url: string;
-    mobile_image_data_url: string | null;
-    destination: string;
-    starts_at: string | null;
-    ends_at: string | null;
-    active: number;
-  }[];
+    [now, now],
+  );
   return rows.map((row) => ({
     id: row.id,
     title: row.title,
@@ -106,22 +105,20 @@ export function listActiveBanners(db: DatabaseSync = getDatabase()): ManagedBann
   }));
 }
 
-export function listManagedBanners(db: DatabaseSync): ManagedBanner[] {
-  const rows = db
-    .prepare(
-      `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
+export async function listManagedBanners(db: SqlDatabase): Promise<ManagedBanner[]> {
+  const { rows } = await db.query<{
+    id: string;
+    title: string;
+    image_data_url: string;
+    mobile_image_data_url: string | null;
+    destination: string;
+    starts_at: string | null;
+    ends_at: string | null;
+    active: number;
+  }>(
+    `SELECT id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active
        FROM banners ORDER BY created_at DESC`,
-    )
-    .all() as {
-    id: string;
-    title: string;
-    image_data_url: string;
-    mobile_image_data_url: string | null;
-    destination: string;
-    starts_at: string | null;
-    ends_at: string | null;
-    active: number;
-  }[];
+  );
   return rows.map((row) => ({
     id: row.id,
     title: row.title,
@@ -134,7 +131,7 @@ export function listManagedBanners(db: DatabaseSync): ManagedBanner[] {
   }));
 }
 
-export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBanner {
+export async function saveBanner(db: SqlDatabase, input: SaveBannerInput): Promise<ManagedBanner> {
   const title = input.title.trim();
   if (
     !title ||
@@ -158,12 +155,10 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
   const now = new Date().toISOString();
 
   if (input.id) {
-    const result = db
-      .prepare(
-        `UPDATE banners SET title = ?, image_data_url = ?, mobile_image_data_url = ?, destination = ?,
-           starts_at = ?, ends_at = ?, active = ?, updated_at = ? WHERE id = ?`,
-      )
-      .run(
+    const result = await db.query(
+      `UPDATE banners SET title = $1, image_data_url = $2, mobile_image_data_url = $3, destination = $4,
+           starts_at = $5, ends_at = $6, active = $7, updated_at = $8 WHERE id = $9`,
+      [
         title,
         input.imageDataUrl,
         input.mobileImageDataUrl,
@@ -173,24 +168,26 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
         input.active ? 1 : 0,
         now,
         input.id,
-      );
-    if (Number(result.changes) !== 1) throw new StoreManagementError("not_found");
+      ],
+    );
+    if (result.rowCount !== 1) throw new StoreManagementError("not_found");
   } else {
-    db.prepare(
+    await db.query(
       `INSERT INTO banners
          (id, title, image_data_url, mobile_image_data_url, destination, starts_at, ends_at, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      title,
-      input.imageDataUrl,
-      input.mobileImageDataUrl,
-      destination,
-      startsAt,
-      endsAt,
-      input.active ? 1 : 0,
-      now,
-      now,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        id,
+        title,
+        input.imageDataUrl,
+        input.mobileImageDataUrl,
+        destination,
+        startsAt,
+        endsAt,
+        input.active ? 1 : 0,
+        now,
+        now,
+      ],
     );
   }
 
@@ -206,9 +203,9 @@ export function saveBanner(db: DatabaseSync, input: SaveBannerInput): ManagedBan
   };
 }
 
-export function deleteBanner(db: DatabaseSync, id: string): void {
-  const result = db.prepare("DELETE FROM banners WHERE id = ?").run(id);
-  if (Number(result.changes) !== 1) throw new StoreManagementError("not_found");
+export async function deleteBanner(db: SqlDatabase, id: string): Promise<void> {
+  const result = await db.query("DELETE FROM banners WHERE id = $1", [id]);
+  if (result.rowCount !== 1) throw new StoreManagementError("not_found");
 }
 
 function parseMoney(value: string): number {
@@ -229,14 +226,8 @@ function couponDate(value: string | null): string | null {
   return date.toISOString();
 }
 
-export function listManagedCoupons(db: DatabaseSync): ManagedCoupon[] {
-  const rows = db
-    .prepare(
-      `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
-              ends_at, usage_limit, usage_count, active
-       FROM coupons ORDER BY code`,
-    )
-    .all() as {
+export async function listManagedCoupons(db: SqlDatabase): Promise<ManagedCoupon[]> {
+  const { rows } = await db.query<{
     code: string;
     discount_type: "percent" | "fixed";
     discount_value: number;
@@ -246,7 +237,11 @@ export function listManagedCoupons(db: DatabaseSync): ManagedCoupon[] {
     usage_limit: number | null;
     usage_count: number;
     active: number;
-  }[];
+  }>(
+    `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
+              ends_at, usage_limit, usage_count, active
+       FROM coupons ORDER BY code`,
+  );
   return rows.map((row) => ({
     code: row.code,
     discountType: row.discount_type,
@@ -260,7 +255,7 @@ export function listManagedCoupons(db: DatabaseSync): ManagedCoupon[] {
   }));
 }
 
-export function saveCoupon(db: DatabaseSync, input: SaveCouponInput): ManagedCoupon {
+export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promise<ManagedCoupon> {
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9_-]{2,39}$/.test(code)) {
     throw new StoreManagementError("invalid_coupon");
@@ -286,11 +281,11 @@ export function saveCoupon(db: DatabaseSync, input: SaveCouponInput): ManagedCou
     throw new StoreManagementError("invalid_coupon");
   }
 
-  db.prepare(
+  await db.query(
     `INSERT INTO coupons
        (code, discount_type, discount_value, minimum_order_cents, starts_at,
         ends_at, usage_limit, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT(code) DO UPDATE SET
        discount_type = excluded.discount_type,
        discount_value = excluded.discount_value,
@@ -299,22 +294,18 @@ export function saveCoupon(db: DatabaseSync, input: SaveCouponInput): ManagedCou
        ends_at = excluded.ends_at,
        usage_limit = excluded.usage_limit,
        active = excluded.active`,
-  ).run(
-    code,
-    input.discountType,
-    discountValue,
-    minimumOrderCents,
-    startsAt,
-    endsAt,
-    input.usageLimit,
-    input.active ? 1 : 0,
+    [
+      code,
+      input.discountType,
+      discountValue,
+      minimumOrderCents,
+      startsAt,
+      endsAt,
+      input.usageLimit,
+      input.active ? 1 : 0,
+    ],
   );
-  const coupon = db
-    .prepare(
-      `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
-              ends_at, usage_limit, usage_count, active FROM coupons WHERE code = ?`,
-    )
-    .get(code) as {
+  const { rows } = await db.query<{
     code: string;
     discount_type: "percent" | "fixed";
     discount_value: number;
@@ -324,7 +315,13 @@ export function saveCoupon(db: DatabaseSync, input: SaveCouponInput): ManagedCou
     usage_limit: number | null;
     usage_count: number;
     active: number;
-  };
+  }>(
+    `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
+              ends_at, usage_limit, usage_count, active FROM coupons WHERE code = $1`,
+    [code],
+  );
+  const coupon = rows[0];
+  if (!coupon) throw new Error("O cupom salvo não foi encontrado no banco de dados.");
   return {
     code: coupon.code,
     discountType: coupon.discount_type,
@@ -338,21 +335,29 @@ export function saveCoupon(db: DatabaseSync, input: SaveCouponInput): ManagedCou
   };
 }
 
-export function setCouponActive(db: DatabaseSync, code: string, active: boolean): void {
-  const result = db
-    .prepare("UPDATE coupons SET active = ? WHERE code = ?")
-    .run(active ? 1 : 0, code.toUpperCase());
-  if (Number(result.changes) !== 1) throw new StoreManagementError("not_found");
+export async function setCouponActive(
+  db: SqlDatabase,
+  code: string,
+  active: boolean,
+): Promise<void> {
+  const result = await db.query("UPDATE coupons SET active = $1 WHERE code = $2", [
+    active ? 1 : 0,
+    code.toUpperCase(),
+  ]);
+  if (result.rowCount !== 1) throw new StoreManagementError("not_found");
 }
 
 const defaultHours: OpeningHours = Object.fromEntries(
   storeDays.map((day) => [day, { open: false, opensAt: "09:00", closesAt: "18:00" }]),
 ) as OpeningHours;
 
-export function getStoreSettings(db: DatabaseSync = getDatabase()): StoreSettings {
-  const row = db
-    .prepare("SELECT phone, opening_hours, hours_configured FROM store_settings WHERE id = 1")
-    .get() as { phone: string; opening_hours: string; hours_configured: number } | undefined;
+export async function getStoreSettings(db: SqlDatabase = getDatabase()): Promise<StoreSettings> {
+  const { rows } = await db.query<{
+    phone: string;
+    opening_hours: string;
+    hours_configured: number;
+  }>("SELECT phone, opening_hours, hours_configured FROM store_settings WHERE id = 1");
+  const row = rows[0];
   if (!row) return { phone: "", hours: defaultHours, hoursConfigured: false };
 
   let hours: unknown;
@@ -384,10 +389,10 @@ export function getStoreSettings(db: DatabaseSync = getDatabase()): StoreSetting
   };
 }
 
-export function saveStoreSettings(
-  db: DatabaseSync,
+export async function saveStoreSettings(
+  db: SqlDatabase,
   input: { phone: string; hours: OpeningHours },
-): StoreSettings {
+): Promise<StoreSettings> {
   const rawPhone = input.phone.replace(/\D/g, "");
   const phone =
     rawPhone.length === 10 || rawPhone.length === 11
@@ -410,14 +415,15 @@ export function saveStoreSettings(
   }
 
   const now = new Date().toISOString();
-  db.prepare(
+  await db.query(
     `INSERT INTO store_settings (id, phone, opening_hours, hours_configured, updated_at)
-     VALUES (1, ?, ?, 1, ?)
+     VALUES (1, $1, $2, 1, $3)
      ON CONFLICT(id) DO UPDATE SET
        phone = excluded.phone,
        opening_hours = excluded.opening_hours,
        hours_configured = 1,
        updated_at = excluded.updated_at`,
-  ).run(phone, JSON.stringify(input.hours), now);
+    [phone, JSON.stringify(input.hours), now],
+  );
   return { phone, hours: input.hours, hoursConfigured: true };
 }

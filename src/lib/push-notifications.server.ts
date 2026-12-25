@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { generateVAPIDKeys, sendNotification, setVapidDetails } from "web-push";
-import type { DatabaseSync } from "node:sqlite";
+import type { SqlDatabase } from "./database.server";
 import { formatBRL } from "./products";
 
 type VapidKeys = { publicKey: string; privateKey: string };
@@ -71,31 +71,38 @@ export function getPushPublicKey(): string {
   return getVapidKeys().publicKey;
 }
 
-export function savePushSubscription(db: DatabaseSync, subscription: PushSubscriptionInput): void {
+export async function savePushSubscription(
+  db: SqlDatabase,
+  subscription: PushSubscriptionInput,
+): Promise<void> {
   const endpointUrl = new URL(subscription.endpoint);
   if (endpointUrl.protocol !== "https:") {
     throw new Error("O endpoint da assinatura push precisa usar HTTPS.");
   }
-  db.prepare(
+  await db.query(
     `INSERT INTO admin_push_subscriptions (endpoint, p256dh, auth, created_at)
-     VALUES (?, ?, ?, ?)
+     VALUES ($1, $2, $3, $4)
      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
-  ).run(
-    subscription.endpoint,
-    subscription.keys.p256dh,
-    subscription.keys.auth,
-    new Date().toISOString(),
+    [
+      subscription.endpoint,
+      subscription.keys.p256dh,
+      subscription.keys.auth,
+      new Date().toISOString(),
+    ],
   );
 }
 
-export function deletePushSubscription(db: DatabaseSync, endpoint: string): void {
-  db.prepare("DELETE FROM admin_push_subscriptions WHERE endpoint = ?").run(endpoint);
+export async function deletePushSubscription(db: SqlDatabase, endpoint: string): Promise<void> {
+  await db.query("DELETE FROM admin_push_subscriptions WHERE endpoint = $1", [endpoint]);
 }
 
-export function listPushSubscriptions(db: DatabaseSync): StoredSubscription[] {
-  const rows = db
-    .prepare("SELECT endpoint, p256dh, auth, created_at FROM admin_push_subscriptions")
-    .all() as { endpoint: string; p256dh: string; auth: string; created_at: string }[];
+export async function listPushSubscriptions(db: SqlDatabase): Promise<StoredSubscription[]> {
+  const { rows } = await db.query<{
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    created_at: string;
+  }>("SELECT endpoint, p256dh, auth, created_at FROM admin_push_subscriptions");
   return rows.map((row) => ({
     endpoint: row.endpoint,
     keys: { p256dh: row.p256dh, auth: row.auth },
@@ -109,10 +116,10 @@ function statusCode(error: unknown): number | undefined {
 }
 
 export async function sendNewOrderPush(
-  db: DatabaseSync,
+  db: SqlDatabase,
   order: { number: string; totalCents: number },
 ): Promise<{ sent: number; failed: number }> {
-  const subscriptions = listPushSubscriptions(db);
+  const subscriptions = await listPushSubscriptions(db);
   if (subscriptions.length === 0) return { sent: 0, failed: 0 };
 
   const vapidKeys = getVapidKeys();
@@ -142,7 +149,7 @@ export async function sendNewOrderPush(
       } catch (error) {
         const code = statusCode(error);
         if (code === 404 || code === 410) {
-          deletePushSubscription(db, subscription.endpoint);
+          await deletePushSubscription(db, subscription.endpoint);
         } else {
           console.error("Não foi possível enviar notificação de novo pedido.", {
             statusCode: code,

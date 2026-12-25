@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { SqlDatabase } from "./database.server";
 import type { Product } from "./products";
 import { getDatabase } from "./orders.server";
 import { isValidImageDataUrl } from "./image-validation.server";
@@ -79,29 +79,25 @@ function validateImage(imageDataUrl: string | null): void {
   }
 }
 
-export function listActiveProducts(db: DatabaseSync = getDatabase()): Product[] {
-  const rows = db
-    .prepare(
-      `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
+export async function listActiveProducts(db: SqlDatabase = getDatabase()): Promise<Product[]> {
+  const { rows } = await db.query<ProductRow>(
+    `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
               stock, image_url, active
        FROM products WHERE active = 1 ORDER BY category, name`,
-    )
-    .all() as ProductRow[];
+  );
   return rows.map(mapProduct);
 }
 
-export function listManagedProducts(db: DatabaseSync): Product[] {
-  const rows = db
-    .prepare(
-      `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
+export async function listManagedProducts(db: SqlDatabase): Promise<Product[]> {
+  const { rows } = await db.query<ProductRow>(
+    `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
               stock, image_url, active
        FROM products ORDER BY category, name`,
-    )
-    .all() as ProductRow[];
+  );
   return rows.map((row) => ({ ...mapProduct(row), active: row.active === 1 }));
 }
 
-export function saveProduct(db: DatabaseSync, input: SaveProductInput): Product {
+export async function saveProduct(db: SqlDatabase, input: SaveProductInput): Promise<Product> {
   const priceCents = parseMoney(input.price);
   const promoPriceCents = parseMoney(input.promoPrice, true);
   if (priceCents === null || priceCents <= 0) {
@@ -115,14 +111,12 @@ export function saveProduct(db: DatabaseSync, input: SaveProductInput): Product 
   const id = input.id ?? randomUUID();
   const now = new Date().toISOString();
   if (input.id) {
-    const result = db
-      .prepare(
-        `UPDATE products SET
-           name = ?, description = ?, price_cents = ?, promo_price_cents = ?,
-           category = ?, unit = ?, stock = ?, image_url = ?, active = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
+    const result = await db.query(
+      `UPDATE products SET
+           name = $1, description = $2, price_cents = $3, promo_price_cents = $4,
+           category = $5, unit = $6, stock = $7, image_url = $8, active = $9, updated_at = $10
+         WHERE id = $11`,
+      [
         input.name.trim(),
         input.description.trim(),
         priceCents,
@@ -134,40 +128,43 @@ export function saveProduct(db: DatabaseSync, input: SaveProductInput): Product 
         input.active ? 1 : 0,
         now,
         input.id,
-      );
-    if (Number(result.changes) !== 1) throw new ProductManagementError("not_found");
+      ],
+    );
+    if (result.rowCount !== 1) throw new ProductManagementError("not_found");
   } else {
-    db.prepare(
+    await db.query(
       `INSERT INTO products (
         id, name, description, price_cents, promo_price_cents, category,
         unit, stock, image_url, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      input.name.trim(),
-      input.description.trim(),
-      priceCents,
-      promoPriceCents,
-      input.category,
-      input.unit.trim(),
-      input.stock,
-      input.imageDataUrl,
-      input.active ? 1 : 0,
-      now,
-      now,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        id,
+        input.name.trim(),
+        input.description.trim(),
+        priceCents,
+        promoPriceCents,
+        input.category,
+        input.unit.trim(),
+        input.stock,
+        input.imageDataUrl,
+        input.active ? 1 : 0,
+        now,
+        now,
+      ],
     );
   }
 
-  const row = db
-    .prepare(
-      `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
-              stock, image_url, active FROM products WHERE id = ?`,
-    )
-    .get(id) as ProductRow;
+  const { rows } = await db.query<ProductRow>(
+    `SELECT id, name, description, price_cents, promo_price_cents, category, unit,
+              stock, image_url, active FROM products WHERE id = $1`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("O produto salvo não foi encontrado no banco de dados.");
   return mapProduct(row);
 }
 
-export function deleteProduct(db: DatabaseSync, id: string): void {
-  const result = db.prepare("DELETE FROM products WHERE id = ?").run(id);
-  if (Number(result.changes) !== 1) throw new ProductManagementError("not_found");
+export async function deleteProduct(db: SqlDatabase, id: string): Promise<void> {
+  const result = await db.query("DELETE FROM products WHERE id = $1", [id]);
+  if (result.rowCount !== 1) throw new ProductManagementError("not_found");
 }

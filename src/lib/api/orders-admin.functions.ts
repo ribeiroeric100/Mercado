@@ -27,7 +27,7 @@ export const updateOrderStatusFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      updateManagedOrderStatus(getDatabase(), data.orderNumber, data.status);
+      await updateManagedOrderStatus(getDatabase(), data.orderNumber, data.status);
       return { ok: true as const };
     } catch (error) {
       if (error instanceof OrderManagementError) {

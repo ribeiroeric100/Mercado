@@ -58,7 +58,7 @@ export const saveProductFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      return { ok: true as const, product: saveProduct(getDatabase(), data.product) };
+      return { ok: true as const, product: await saveProduct(getDatabase(), data.product) };
     } catch (error) {
       if (error instanceof ProductManagementError) {
         return { ok: false as const, errorCode: error.code };
@@ -72,7 +72,7 @@ export const deleteProductFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await assertAdminSession();
     try {
-      deleteProduct(getDatabase(), data.id);
+      await deleteProduct(getDatabase(), data.id);
       return { ok: true as const };
     } catch (error) {
       if (error instanceof ProductManagementError) {

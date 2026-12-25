@@ -1,7 +1,7 @@
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 
@@ -248,7 +248,7 @@ test("explica que notificações push exigem uma origem segura", async ({ page }
   );
 });
 
-test("backup baixado pode ser aberto como banco SQLite restaurável", async ({ page }) => {
+test("backup SQLite baixado pode restaurar os dados do banco", async ({ page }) => {
   await loginAsAdmin(page);
   await page.getByRole("link", { name: "Configurações" }).first().click();
 
@@ -277,5 +277,49 @@ test("backup baixado pode ser aberto como banco SQLite restaurável", async ({ p
     restoredDb?.close();
     backupDb.close();
     rmSync(restorePath, { force: true });
+  }
+
+  const liveDatabase = new DatabaseSync(resolve("data", "e2e.sqlite"));
+  liveDatabase
+    .prepare("UPDATE products SET name = ? WHERE id = ?")
+    .run("Produto alterado após backup", "test-drink");
+  liveDatabase.close();
+
+  await page.getByLabel("Arquivo de backup do banco").setInputFiles({
+    name: download.suggestedFilename(),
+    mimeType: "application/vnd.sqlite3",
+    buffer: readFileSync(backupPath),
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Restaurar banco" }).click();
+  await expect(page.getByRole("status")).toContainText("Banco restaurado.");
+
+  const restoredDatabase = new DatabaseSync(resolve("data", "e2e.sqlite"), { readOnly: true });
+  try {
+    const product = restoredDatabase
+      .prepare("SELECT name FROM products WHERE id = ?")
+      .get("test-drink") as { name: string } | undefined;
+    expect(product?.name).toBe("Refrigerante E2E");
+  } finally {
+    restoredDatabase.close();
+  }
+
+  await page.getByLabel("Arquivo de backup do banco").setInputFiles({
+    name: "backup-invalido.sqlite",
+    mimeType: "application/vnd.sqlite3",
+    buffer: Buffer.from("not a SQLite database"),
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Restaurar banco" }).click();
+  await expect(page.getByRole("alert")).toContainText("não é um backup do sistema válido");
+
+  const unchangedDatabase = new DatabaseSync(resolve("data", "e2e.sqlite"), { readOnly: true });
+  try {
+    const product = unchangedDatabase
+      .prepare("SELECT name FROM products WHERE id = ?")
+      .get("test-drink") as { name: string } | undefined;
+    expect(product?.name).toBe("Refrigerante E2E");
+  } finally {
+    unchangedDatabase.close();
   }
 });

@@ -27,7 +27,7 @@ export const createOrderFn = createServerFn({ method: "POST" })
   .validator(createOrderSchema)
   .handler(async ({ data }) => {
     try {
-      const order = createOrder(getDatabase(), data);
+      const order = await createOrder(getDatabase(), data);
       try {
         const notification = await sendNewOrderPush(getDatabase(), order);
         return { ok: true as const, order, notification };

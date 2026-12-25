@@ -11,8 +11,6 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: VERDEMAR_DATABASE_PATH
-        value: /opt/render/project/src/data/verdemar.sqlite
       - key: VERDEMAR_ADMIN_DATA_DIR
         value: /opt/render/project/src/data
       - key: VERDEMAR_ADMIN_PIN
@@ -21,3 +19,5 @@ services:
         generateValue: true
       - key: VERDEMAR_VAPID_KEYS_PATH
         value: /opt/render/project/src/data/verdemar-vapid-keys.json
+      - key: DATABASE_URL
+        sync: false

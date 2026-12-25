@@ -40,7 +40,7 @@ export const saveAdminPushSubscriptionFn = createServerFn({ method: "POST" })
   .validator(subscriptionSchema)
   .handler(async ({ data }) => {
     await assertAdminSession();
-    savePushSubscription(getDatabase(), data);
+    await savePushSubscription(getDatabase(), data);
     return { ok: true as const };
   });
 
@@ -48,6 +48,6 @@ export const deleteAdminPushSubscriptionFn = createServerFn({ method: "POST" })
   .validator(z.object({ endpoint: z.string().url().max(2048) }))
   .handler(async ({ data }) => {
     await assertAdminSession();
-    deletePushSubscription(getDatabase(), data.endpoint);
+    await deletePushSubscription(getDatabase(), data.endpoint);
     return { ok: true as const };
   });

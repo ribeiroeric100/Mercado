@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { SqlDatabase } from "./database.server";
+export { getDatabase } from "./database.server";
 import type {
   CashChangeMode,
   ManagedOrder,
@@ -49,114 +48,6 @@ export class OrderManagementError extends Error {
   }
 }
 
-const schema = `
-  PRAGMA foreign_keys = ON;
-  CREATE TABLE IF NOT EXISTS products (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
-    promo_price_cents INTEGER CHECK (promo_price_cents IS NULL OR promo_price_cents >= 0),
-    category TEXT NOT NULL,
-    unit TEXT NOT NULL,
-    stock INTEGER CHECK (stock IS NULL OR stock >= 0),
-    image_url TEXT,
-    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS coupons (
-    code TEXT PRIMARY KEY,
-    discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed')),
-    discount_value INTEGER NOT NULL CHECK (
-      discount_value > 0 AND (discount_type = 'fixed' OR discount_value <= 100)
-    ),
-    minimum_order_cents INTEGER NOT NULL DEFAULT 0 CHECK (minimum_order_cents >= 0),
-    starts_at TEXT,
-    ends_at TEXT,
-    usage_limit INTEGER CHECK (usage_limit IS NULL OR usage_limit >= 0),
-    usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
-    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
-  );
-  CREATE TABLE IF NOT EXISTS banners (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    image_data_url TEXT NOT NULL,
-    mobile_image_data_url TEXT,
-    destination TEXT NOT NULL,
-    starts_at TEXT,
-    ends_at TEXT,
-    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS store_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    phone TEXT NOT NULL DEFAULT '',
-    opening_hours TEXT NOT NULL DEFAULT '{}',
-    hours_configured INTEGER NOT NULL DEFAULT 0 CHECK (hours_configured IN (0, 1)),
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
-    endpoint TEXT PRIMARY KEY,
-    p256dh TEXT NOT NULL,
-    auth TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_number TEXT NOT NULL UNIQUE,
-    customer_name TEXT NOT NULL,
-    customer_phone TEXT NOT NULL,
-    street TEXT NOT NULL,
-    street_number TEXT NOT NULL,
-    neighborhood TEXT NOT NULL,
-    address_complement TEXT NOT NULL DEFAULT '',
-    payment TEXT NOT NULL CHECK (payment IN ('pix', 'cartao', 'dinheiro')),
-    cash_change_mode TEXT CHECK (cash_change_mode IN ('change', 'none')),
-    cash_amount_cents INTEGER,
-    subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
-    discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
-    total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
-    coupon_code TEXT,
-    status TEXT NOT NULL DEFAULT 'novo',
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS order_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    product_id TEXT NOT NULL,
-    product_name TEXT NOT NULL,
-    unit TEXT NOT NULL,
-    quantity INTEGER NOT NULL CHECK (quantity > 0),
-    unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-    line_total_cents INTEGER NOT NULL CHECK (line_total_cents >= 0)
-  );
-`;
-
-let database: DatabaseSync | undefined;
-
-export function initializeDatabase(db: DatabaseSync): void {
-  db.exec(schema);
-  const bannerColumns = db.prepare("PRAGMA table_info(banners)").all() as { name: string }[];
-  if (!bannerColumns.some((column) => column.name === "mobile_image_data_url")) {
-    db.exec("ALTER TABLE banners ADD COLUMN mobile_image_data_url TEXT");
-  }
-}
-
-export function getDatabase(): DatabaseSync {
-  if (database) return database;
-  const configuredPath = process.env.VERDEMAR_DATABASE_PATH?.trim();
-  const databasePath = configuredPath
-    ? resolve(configuredPath)
-    : resolve(process.cwd(), "data", "verdemar.sqlite");
-  mkdirSync(dirname(databasePath), { recursive: true });
-  database = new DatabaseSync(databasePath);
-  database.exec("PRAGMA journal_mode = WAL;");
-  initializeDatabase(database);
-  return database;
-}
-
 function parseCashAmount(value: string): number | null {
   const normalized = value.trim().replace(",", ".");
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(normalized)) return null;
@@ -174,40 +65,38 @@ function calculateDiscount(
   return Math.min(Math.floor((subtotalCents * discountValue) / 100), subtotalCents);
 }
 
-export function validateCoupon(
-  db: DatabaseSync,
+export async function validateCoupon(
+  db: SqlDatabase,
   code: string,
   subtotalCents: number,
-):
+): Promise<
   | { valid: true; discountCents: number; totalCents: number; minimumOrderCents: number }
   | {
       valid: false;
       reason: "invalid" | "minimum_order";
       minimumOrderCents: number;
-    } {
+    }
+> {
   const normalizedCode = code.trim().toUpperCase();
   if (!normalizedCode) {
     return { valid: false, reason: "invalid", minimumOrderCents: 0 };
   }
 
   const now = new Date().toISOString();
-  const coupon = db
-    .prepare(
-      `SELECT discount_type, discount_value, minimum_order_cents, usage_limit,
-              usage_count, starts_at, ends_at
+  const { rows } = await db.query<{
+    discount_type: "percent" | "fixed";
+    discount_value: number;
+    minimum_order_cents: number;
+  }>(
+    `SELECT discount_type, discount_value, minimum_order_cents
        FROM coupons
-       WHERE code = ? AND active = 1
-         AND (starts_at IS NULL OR starts_at <= ?)
-         AND (ends_at IS NULL OR ends_at >= ?)
+       WHERE code = $1 AND active = 1
+         AND (starts_at IS NULL OR starts_at <= $2)
+         AND (ends_at IS NULL OR ends_at >= $3)
          AND (usage_limit IS NULL OR usage_count < usage_limit)`,
-    )
-    .get(normalizedCode, now, now) as
-    | {
-        discount_type: "percent" | "fixed";
-        discount_value: number;
-        minimum_order_cents: number;
-      }
-    | undefined;
+    [normalizedCode, now, now],
+  );
+  const coupon = rows[0];
 
   if (!coupon) {
     return { valid: false, reason: "invalid", minimumOrderCents: 0 };
@@ -233,7 +122,10 @@ export function validateCoupon(
   };
 }
 
-export function createOrder(db: DatabaseSync, input: CreateOrderInput): PersistedOrder {
+export async function createOrder(
+  db: SqlDatabase,
+  input: CreateOrderInput,
+): Promise<PersistedOrder> {
   if (input.items.length === 0) throw new OrderCreationError("empty_order");
   if (input.payment === "dinheiro" && input.cashChangeMode === null) {
     throw new OrderCreationError("cash_choice_required");
@@ -254,27 +146,24 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
   ) as OrderForm;
   const couponCode = input.couponCode.trim().toUpperCase() || null;
 
-  db.exec("BEGIN IMMEDIATE;");
-  try {
+  return db.transaction(async (transaction) => {
     const orderItems: PersistedOrder["items"] = [];
     let subtotalCents = 0;
 
     for (const [productId, qty] of quantities) {
-      const product = db
-        .prepare(
-          `SELECT id, name, unit, price_cents, promo_price_cents, stock
-           FROM products WHERE id = ? AND active = 1`,
-        )
-        .get(productId) as
-        | {
-            id: string;
-            name: string;
-            unit: string;
-            price_cents: number;
-            promo_price_cents: number | null;
-            stock: number | null;
-          }
-        | undefined;
+      const { rows } = await transaction.query<{
+        id: string;
+        name: string;
+        unit: string;
+        price_cents: number;
+        promo_price_cents: number | null;
+        stock: number | null;
+      }>(
+        `SELECT id, name, unit, price_cents, promo_price_cents, stock
+           FROM products WHERE id = $1 AND active = 1`,
+        [productId],
+      );
+      const product = rows[0];
 
       if (!product) throw new OrderCreationError("product_unavailable");
       if (product.stock !== null && product.stock < qty) {
@@ -308,37 +197,34 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
 
     let discountCents = 0;
     if (couponCode) {
-      const coupon = db
-        .prepare(
-          `SELECT discount_type, discount_value, minimum_order_cents, usage_limit,
-                  usage_count, starts_at, ends_at
+      const { rows } = await transaction.query<{
+        discount_type: "percent" | "fixed";
+        discount_value: number;
+        minimum_order_cents: number;
+        usage_limit: number | null;
+        usage_count: number;
+      }>(
+        `SELECT discount_type, discount_value, minimum_order_cents, usage_limit,
+                  usage_count
            FROM coupons
-           WHERE code = ? AND active = 1
-             AND (starts_at IS NULL OR starts_at <= ?)
-             AND (ends_at IS NULL OR ends_at >= ?)
+           WHERE code = $1 AND active = 1
+             AND (starts_at IS NULL OR starts_at <= $2)
+             AND (ends_at IS NULL OR ends_at >= $3)
              AND (usage_limit IS NULL OR usage_count < usage_limit)`,
-        )
-        .get(couponCode, now, now) as
-        | {
-            discount_type: "percent" | "fixed";
-            discount_value: number;
-            minimum_order_cents: number;
-            usage_limit: number | null;
-            usage_count: number;
-          }
-        | undefined;
+        [couponCode, now, now],
+      );
+      const coupon = rows[0];
       if (!coupon || subtotalCents < coupon.minimum_order_cents) {
         throw new OrderCreationError("invalid_coupon");
       }
       discountCents = calculateDiscount(coupon.discount_type, coupon.discount_value, subtotalCents);
-      const usage = db
-        .prepare(
-          `UPDATE coupons SET usage_count = usage_count + 1
-           WHERE code = ? AND active = 1
+      const usage = await transaction.query(
+        `UPDATE coupons SET usage_count = usage_count + 1
+           WHERE code = $1 AND active = 1
              AND (usage_limit IS NULL OR usage_count < usage_limit)`,
-        )
-        .run(couponCode);
-      if (Number(usage.changes) !== 1) throw new OrderCreationError("invalid_coupon");
+        [couponCode],
+      );
+      if (usage.rowCount !== 1) throw new OrderCreationError("invalid_coupon");
     }
 
     const totalCents = subtotalCents - discountCents;
@@ -361,16 +247,17 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
 
     for (const item of orderItems) {
       if (item.qty > 0) {
-        const stock = db.prepare("SELECT stock FROM products WHERE id = ?").get(item.productId) as
-          | { stock: number | null }
-          | undefined;
+        const { rows } = await transaction.query<{ stock: number | null }>(
+          "SELECT stock FROM products WHERE id = $1",
+          [item.productId],
+        );
+        const stock = rows[0];
         if (stock?.stock !== null && stock?.stock !== undefined) {
-          const updated = db
-            .prepare(
-              "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?",
-            )
-            .run(item.qty, now, item.productId, item.qty);
-          if (Number(updated.changes) !== 1) {
+          const updated = await transaction.query(
+            "UPDATE products SET stock = stock - $1, updated_at = $2 WHERE id = $3 AND stock >= $4",
+            [item.qty, now, item.productId, item.qty],
+          );
+          if (updated.rowCount !== 1) {
             throw new OrderCreationError("insufficient_stock");
           }
         }
@@ -378,16 +265,15 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
     }
 
     const number = `VM-${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
-    const orderResult = db
-      .prepare(
-        `INSERT INTO orders (
+    const orderResult = await transaction.query<{ id: number | string }>(
+      `INSERT INTO orders (
           order_number, customer_name, customer_phone, street, street_number,
           neighborhood, address_complement, payment, cash_change_mode,
           cash_amount_cents, subtotal_cents, discount_cents, total_cents,
           coupon_code, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        RETURNING id`,
+      [
         number,
         form.nome,
         form.telefone,
@@ -403,26 +289,27 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
         totalCents,
         couponCode,
         now,
-      );
-    const orderId = Number(orderResult.lastInsertRowid);
-    const insertItem = db.prepare(
-      `INSERT INTO order_items (
-        order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ],
     );
+    const orderId = orderResult.rows[0]?.id;
+    if (orderId === undefined) throw new Error("O banco não retornou o identificador do pedido.");
     for (const item of orderItems) {
-      insertItem.run(
-        orderId,
-        item.productId,
-        item.name,
-        item.unit,
-        item.qty,
-        item.unitPriceCents,
-        item.lineTotalCents,
+      await transaction.query(
+        `INSERT INTO order_items (
+        order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          orderId,
+          item.productId,
+          item.name,
+          item.unit,
+          item.qty,
+          item.unitPriceCents,
+          item.lineTotalCents,
+        ],
       );
     }
 
-    db.exec("COMMIT;");
     return {
       number,
       form,
@@ -436,10 +323,7 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Persiste
       couponCode,
       createdAt: now,
     };
-  } catch (error) {
-    db.exec("ROLLBACK;");
-    throw error;
-  }
+  });
 }
 
 const orderStatuses: OrderStatus[] = [
@@ -450,17 +334,9 @@ const orderStatuses: OrderStatus[] = [
   "cancelado",
 ];
 
-export function listManagedOrders(db: DatabaseSync): ManagedOrder[] {
-  const rows = db
-    .prepare(
-      `SELECT id, order_number, customer_name, customer_phone, street, street_number,
-              neighborhood, address_complement, payment, cash_change_mode,
-              cash_amount_cents, subtotal_cents, discount_cents, total_cents,
-              coupon_code, status, created_at
-       FROM orders ORDER BY created_at DESC, id DESC LIMIT 200`,
-    )
-    .all() as {
-    id: number;
+export async function listManagedOrders(db: SqlDatabase): Promise<ManagedOrder[]> {
+  const { rows } = await db.query<{
+    id: number | string;
     order_number: string;
     customer_name: string;
     customer_phone: string;
@@ -477,24 +353,42 @@ export function listManagedOrders(db: DatabaseSync): ManagedOrder[] {
     coupon_code: string | null;
     status: string;
     created_at: string;
-  }[];
-  const getItems = db.prepare(
-    `SELECT product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
-     FROM order_items WHERE order_id = ? ORDER BY id`,
+  }>(
+    `SELECT id, order_number, customer_name, customer_phone, street, street_number,
+              neighborhood, address_complement, payment, cash_change_mode,
+              cash_amount_cents, subtotal_cents, discount_cents, total_cents,
+              coupon_code, status, created_at
+       FROM orders ORDER BY created_at DESC, id DESC LIMIT 200`,
   );
+  if (rows.length === 0) return [];
+
+  const placeholders = rows.map((_, index) => `$${index + 1}`).join(", ");
+  const itemResults = await db.query<{
+    order_id: number | string;
+    product_id: string;
+    product_name: string;
+    unit: string;
+    quantity: number;
+    unit_price_cents: number;
+    line_total_cents: number;
+  }>(
+    `SELECT order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
+     FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
+    rows.map((row) => row.id),
+  );
+  const itemsByOrder = new Map<string, typeof itemResults.rows>();
+  for (const item of itemResults.rows) {
+    const key = String(item.order_id);
+    const items = itemsByOrder.get(key) ?? [];
+    items.push(item);
+    itemsByOrder.set(key, items);
+  }
 
   return rows.map((row) => {
     if (!orderStatuses.includes(row.status as OrderStatus)) {
       throw new Error(`O pedido ${row.order_number} contém uma situação inválida.`);
     }
-    const items = getItems.all(row.id) as {
-      product_id: string;
-      product_name: string;
-      unit: string;
-      quantity: number;
-      unit_price_cents: number;
-      line_total_cents: number;
-    }[];
+    const items = itemsByOrder.get(String(row.id)) ?? [];
     return {
       number: row.order_number,
       form: {
@@ -527,23 +421,22 @@ export function listManagedOrders(db: DatabaseSync): ManagedOrder[] {
 }
 
 export function updateManagedOrderStatus(
-  db: DatabaseSync,
+  db: SqlDatabase,
   orderNumber: string,
   nextStatus: OrderStatus,
-): void {
-  db.exec("BEGIN IMMEDIATE;");
-  try {
-    const current = db
-      .prepare("SELECT id, status, coupon_code FROM orders WHERE order_number = ?")
-      .get(orderNumber) as { id: number; status: string; coupon_code: string | null } | undefined;
+): Promise<void> {
+  return db.transaction(async (transaction) => {
+    const result = await transaction.query<{
+      id: number | string;
+      status: string;
+      coupon_code: string | null;
+    }>("SELECT id, status, coupon_code FROM orders WHERE order_number = $1", [orderNumber]);
+    const current = result.rows[0];
     if (!current) throw new OrderManagementError("not_found");
     if (!orderStatuses.includes(current.status as OrderStatus)) {
       throw new Error(`O pedido ${orderNumber} contém uma situação inválida.`);
     }
-    if (current.status === nextStatus) {
-      db.exec("COMMIT;");
-      return;
-    }
+    if (current.status === nextStatus) return;
     if (current.status === "cancelado" || current.status === "entregue" || nextStatus === "novo") {
       throw new OrderManagementError("invalid_transition");
     }
@@ -555,25 +448,30 @@ export function updateManagedOrderStatus(
     }
 
     if (nextStatus === "cancelado") {
-      const items = db
-        .prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?")
-        .all(current.id) as { product_id: string; quantity: number }[];
-      const restock = db.prepare(
-        "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ? AND stock IS NOT NULL",
+      const { rows: items } = await transaction.query<{ product_id: string; quantity: number }>(
+        "SELECT product_id, quantity FROM order_items WHERE order_id = $1",
+        [current.id],
       );
       const now = new Date().toISOString();
-      for (const item of items) restock.run(item.quantity, now, item.product_id);
+      for (const item of items) {
+        await transaction.query(
+          "UPDATE products SET stock = stock + $1, updated_at = $2 WHERE id = $3 AND stock IS NOT NULL",
+          [item.quantity, now, item.product_id],
+        );
+      }
       if (current.coupon_code) {
-        db.prepare("UPDATE coupons SET usage_count = MAX(0, usage_count - 1) WHERE code = ?").run(
-          current.coupon_code,
+        await transaction.query(
+          `UPDATE coupons SET usage_count = CASE
+             WHEN usage_count > 0 THEN usage_count - 1 ELSE 0 END
+           WHERE code = $1`,
+          [current.coupon_code],
         );
       }
     }
 
-    db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(nextStatus, current.id);
-    db.exec("COMMIT;");
-  } catch (error) {
-    db.exec("ROLLBACK;");
-    throw error;
-  }
+    await transaction.query("UPDATE orders SET status = $1 WHERE id = $2", [
+      nextStatus,
+      current.id,
+    ]);
+  });
 }
