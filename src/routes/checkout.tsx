@@ -1,11 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { CreditCard, Banknote, QrCode, MapPin, User } from "lucide-react";
+import { CreditCard, Banknote, QrCode, MapPin, User, Store } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Header } from "@/components/Header";
 import { useCart } from "@/lib/cart";
 import { formatBRL } from "@/lib/products";
 import { createOrderFn, validateCouponFn } from "@/lib/api/order.functions";
-import type { CashChangeMode } from "@/lib/order-types";
+import type { CashChangeMode, DeliveryMethod } from "@/lib/order-types";
 
 export const Route = createFileRoute("/checkout")({
   head: () => ({ meta: [{ title: "Checkout · Verdemar" }] }),
@@ -31,6 +31,7 @@ function CheckoutPage() {
     troco: "",
   });
   const [payment, setPayment] = useState<Payment>("pix");
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("delivery");
   const [cashChangeMode, setCashChangeMode] = useState<CashChangeMode>(null);
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,7 +59,10 @@ function CheckoutPage() {
     }
     const timer = window.setTimeout(() => {
       validateCouponFn({
-        data: { code: couponCode, subtotalCents: Math.round(subtotal * 100) },
+        data: {
+          code: couponCode,
+          items: detailed.map(({ product, qty }) => ({ id: product.id, qty })),
+        },
       })
         .then((result) => setDiscountCents(result.valid ? result.discountCents : 0))
         .catch((error) => {
@@ -67,7 +71,7 @@ function CheckoutPage() {
         });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [couponCode, subtotal]);
+  }, [couponCode, detailed]);
 
   const update = (k: keyof typeof form, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
@@ -107,6 +111,7 @@ function CheckoutPage() {
             bairro: form.bairro,
             complemento: form.complemento,
           },
+          deliveryMethod,
           payment,
           cashChangeMode: payment === "dinheiro" ? cashChangeMode : null,
           cashAmount: payment === "dinheiro" ? form.troco : "",
@@ -120,6 +125,7 @@ function CheckoutPage() {
           product_unavailable: "Um ou mais produtos não estão mais disponíveis.",
           insufficient_stock: "O estoque mudou. Ajuste as quantidades e tente novamente.",
           invalid_coupon: "O cupom está inválido, expirado ou não atende ao pedido mínimo.",
+          coupon_category_mismatch: "O cupom não se aplica aos produtos desta cesta.",
           cash_choice_required: "Escolha se precisa de troco.",
           invalid_cash_amount: "Informe uma opção e um valor de troco válidos.",
           cash_below_total: "O valor para troco não pode ser menor que o total do pedido.",
@@ -171,7 +177,7 @@ function CheckoutPage() {
       <main className="mx-auto max-w-3xl px-4 py-7 sm:py-10">
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Finalizar pedido</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Confira sua cesta, informe onde entregar e escolha como pagar.
+          Confira sua cesta, escolha como receber e selecione como pagar.
         </p>
 
         <form onSubmit={submit} className="mt-6 space-y-5">
@@ -233,38 +239,62 @@ function CheckoutPage() {
             </div>
           </Section>
 
-          <Section icon={<MapPin className="h-4 w-4" />} title="Endereço de entrega">
-            <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
-              <Field
-                label="Rua"
-                value={form.rua}
-                onChange={(v) => update("rua", v)}
-                placeholder="Nome da rua"
-                required
+          <Section icon={<MapPin className="h-4 w-4" />} title="Como deseja receber?">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <PayOption
+                active={deliveryMethod === "delivery"}
+                onClick={() => setDeliveryMethod("delivery")}
+                icon={<MapPin className="h-5 w-5" />}
+                label="Receber em casa"
               />
-              <Field
-                label="Número"
-                value={form.numero}
-                onChange={(v) => update("numero", v)}
-                placeholder="123"
-                required
+              <PayOption
+                active={deliveryMethod === "pickup"}
+                onClick={() => setDeliveryMethod("pickup")}
+                icon={<Store className="h-5 w-5" />}
+                label="Buscar na loja"
               />
             </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <Field
-                label="Bairro"
-                value={form.bairro}
-                onChange={(v) => update("bairro", v)}
-                placeholder="Seu bairro"
-                required
-              />
-              <Field
-                label="Complemento (opcional)"
-                value={form.complemento}
-                onChange={(v) => update("complemento", v)}
-                placeholder="Apto, bloco"
-              />
-            </div>
+            {deliveryMethod === "delivery" ? (
+              <div className="mt-4">
+                <h3 className="mb-3 text-sm font-semibold">Endereço de entrega</h3>
+                <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+                  <Field
+                    label="Rua"
+                    value={form.rua}
+                    onChange={(v) => update("rua", v)}
+                    placeholder="Nome da rua"
+                    required
+                  />
+                  <Field
+                    label="Número"
+                    value={form.numero}
+                    onChange={(v) => update("numero", v)}
+                    placeholder="123"
+                    required
+                  />
+                </div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Bairro"
+                    value={form.bairro}
+                    onChange={(v) => update("bairro", v)}
+                    placeholder="Seu bairro"
+                    required
+                  />
+                  <Field
+                    label="Complemento (opcional)"
+                    value={form.complemento}
+                    onChange={(v) => update("complemento", v)}
+                    placeholder="Apto, bloco"
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="mt-4 rounded-xl bg-surface p-3 text-sm text-muted-foreground">
+                Você buscará o pedido na loja. A equipe combinará pelo WhatsApp quando estiver
+                pronto.
+              </p>
+            )}
           </Section>
 
           <Section icon={<CreditCard className="h-4 w-4" />} title="Forma de pagamento">
@@ -347,7 +377,8 @@ function CheckoutPage() {
             )}
             {payment === "cartao" && (
               <p className="mt-3 rounded-xl bg-surface p-3 text-xs text-muted-foreground">
-                Pagamento na maquininha no momento da entrega.
+                Pagamento na maquininha no momento de{" "}
+                {deliveryMethod === "pickup" ? "retirar" : "receber"} o pedido.
               </p>
             )}
           </Section>

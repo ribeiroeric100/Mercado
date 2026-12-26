@@ -34,6 +34,16 @@ const bannerSchema = z.object({
 const couponSchema = z.object({
   coupon: z.object({
     code: z.string().trim().min(3).max(40),
+    categoryScope: z.enum([
+      "all",
+      "hortifruti",
+      "carnes",
+      "padaria",
+      "laticinios",
+      "mercearia",
+      "bebidas",
+      "limpeza",
+    ]),
     discountType: z.enum(["percent", "fixed"]),
     discountValue: z.string().max(20),
     minimumOrder: z.string().max(20),

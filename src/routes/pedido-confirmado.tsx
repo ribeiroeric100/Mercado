@@ -1,5 +1,13 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Check, MessageCircle, Home as HomeIcon, MapPin, CreditCard, Copy } from "lucide-react";
+import {
+  Check,
+  MessageCircle,
+  Home as HomeIcon,
+  MapPin,
+  CreditCard,
+  Copy,
+  Download,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCart } from "@/lib/cart";
 import { formatBRL } from "@/lib/products";
@@ -7,6 +15,7 @@ import type { PersistedOrder } from "@/lib/order-types";
 import { Header } from "@/components/Header";
 import { getStoreSettingsFn } from "@/lib/api/store-management.functions";
 import { buildOrderWhatsAppMessage, buildOrderWhatsAppUrl } from "@/lib/order-message";
+import { createOrderReceiptImage } from "@/lib/order-receipt";
 
 export const Route = createFileRoute("/pedido-confirmado")({
   head: () => ({ meta: [{ title: "Pedido confirmado · Verdemar" }] }),
@@ -23,6 +32,9 @@ function ConfirmedPage() {
   const [storeSettingsError, setStoreSettingsError] = useState("");
   const [whatsappLaunchError, setWhatsappLaunchError] = useState("");
   const [copyNotice, setCopyNotice] = useState("");
+  const [receiptUrl, setReceiptUrl] = useState("");
+  const [receiptError, setReceiptError] = useState("");
+  const [receiptReady, setReceiptReady] = useState(false);
 
   useEffect(() => {
     try {
@@ -49,7 +61,29 @@ function ConfirmedPage() {
   }, []);
 
   useEffect(() => {
-    if (!order || !storePhone) return;
+    if (!order) return;
+    let active = true;
+    let objectUrl: string | undefined;
+    void createOrderReceiptImage(order)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (active) setReceiptUrl(objectUrl);
+      })
+      .catch((error) => {
+        console.error("Não foi possível gerar a imagem do comprovante.", error);
+        if (active) setReceiptError("Não foi possível gerar a imagem do pedido.");
+      })
+      .finally(() => {
+        if (active) setReceiptReady(true);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [order]);
+
+  useEffect(() => {
+    if (!order || !storePhone || !receiptReady) return;
     try {
       if (sessionStorage.getItem("last_order_whatsapp_opened") === order.number) return;
       sessionStorage.setItem("last_order_whatsapp_opened", order.number);
@@ -59,7 +93,7 @@ function ConfirmedPage() {
       return;
     }
     window.location.assign(buildOrderWhatsAppUrl(storePhone, order));
-  }, [order, storePhone]);
+  }, [order, storePhone, receiptReady]);
 
   if (!order) return null;
 
@@ -125,14 +159,21 @@ function ConfirmedPage() {
           </div>
 
           <div className="mt-4 grid gap-3 text-left sm:grid-cols-2">
-            <InfoCard icon={<MapPin className="h-4 w-4" />} title="Entrega">
+            <InfoCard
+              icon={<MapPin className="h-4 w-4" />}
+              title={order.deliveryMethod === "pickup" ? "Retirada na loja" : "Entrega"}
+            >
               <p>{order.form.nome}</p>
-              <p className="text-muted-foreground">
-                {order.form.rua}, {order.form.numero}
-                <br />
-                {order.form.bairro}
-                {order.form.complemento ? ` · ${order.form.complemento}` : ""}
-              </p>
+              {order.deliveryMethod === "pickup" ? (
+                <p className="text-muted-foreground">O cliente buscará o pedido na loja.</p>
+              ) : (
+                <p className="text-muted-foreground">
+                  {order.form.rua}, {order.form.numero}
+                  <br />
+                  {order.form.bairro}
+                  {order.form.complemento ? ` · ${order.form.complemento}` : ""}
+                </p>
+              )}
             </InfoCard>
             <InfoCard icon={<CreditCard className="h-4 w-4" />} title="Pagamento">
               <p>{paymentLabel[order.payment]}</p>
@@ -147,6 +188,27 @@ function ConfirmedPage() {
           </div>
 
           <div className="mt-6 space-y-2">
+            {receiptError && (
+              <p className="text-sm text-destructive" role="alert">
+                {receiptError}
+              </p>
+            )}
+            {receiptUrl && (
+              <>
+                <img
+                  src={receiptUrl}
+                  alt={`Comprovante do pedido ${order.number}`}
+                  className="mx-auto max-h-[520px] w-full rounded-xl border border-border object-contain"
+                />
+                <a
+                  href={receiptUrl}
+                  download={`pedido-${order.number}.png`}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-primary text-sm font-semibold text-primary transition hover:bg-primary-soft"
+                >
+                  <Download className="h-4 w-4" /> Baixar imagem para anexar no WhatsApp
+                </a>
+              </>
+            )}
             {whatsappLaunchError && (
               <p className="text-sm text-muted-foreground" role="status">
                 {whatsappLaunchError}

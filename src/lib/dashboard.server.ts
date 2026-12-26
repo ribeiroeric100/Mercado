@@ -24,6 +24,7 @@ export type DashboardReport = {
     quantity: number;
     revenueCents: number;
   }[];
+  categoryTotals: { category: DashboardCategory; revenueCents: number }[];
 };
 
 const categoryIds = new Set<DashboardCategory>([
@@ -64,18 +65,6 @@ function startOfWeek(dateKey: string): string {
   return dateKeyFromUtc(date);
 }
 
-function startOfMonth(dateKey: string, monthsBack: number): string {
-  const date = new Date(`${dateKey.slice(0, 7)}-01T00:00:00.000Z`);
-  date.setUTCMonth(date.getUTCMonth() - monthsBack);
-  return dateKeyFromUtc(date);
-}
-
-function periodStartKey(period: DashboardPeriod, today: string): string {
-  if (period === "daily") return subtractDays(today, 13);
-  if (period === "weekly") return subtractDays(startOfWeek(today), 77);
-  return startOfMonth(today, 11);
-}
-
 function normalizeCategory(category: string | null): DashboardCategory | null {
   if (category === "frutas" || category === "verduras") return "hortifruti";
   if (category && categoryIds.has(category as DashboardCategory)) {
@@ -86,13 +75,40 @@ function normalizeCategory(category: string | null): DashboardCategory | null {
 
 export async function getDashboardReport(
   period: DashboardPeriod,
+  anchorDate: string,
   db: SqlDatabase = getDatabase(),
 ): Promise<DashboardReport> {
   const now = new Date();
   const today = brazilDateKey(now);
-  const startDate = periodStartKey(period, today);
-  const from = new Date(`${startDate}T03:00:00.000Z`).toISOString();
-  const to = now.toISOString();
+  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(anchorDate) ? anchorDate : today;
+  const startDate =
+    period === "daily"
+      ? subtractDays(today, 13)
+      : period === "weekly"
+        ? startOfWeek(anchor)
+        : `${anchor.slice(0, 7)}-01`;
+  const endExclusive =
+    period === "daily"
+      ? Date.parse(`${subtractDays(today, -1)}T00:00:00-03:00`)
+      : period === "weekly"
+        ? Date.parse(`${subtractDays(startDate, -7)}T00:00:00-03:00`)
+        : (() => {
+            const nextMonth = new Date(`${startDate}T00:00:00.000Z`);
+            nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+            return Date.parse(`${dateKeyFromUtc(nextMonth)}T00:00:00-03:00`);
+          })();
+  const from = new Date(`${startDate}T00:00:00-03:00`).toISOString();
+  const rangeEndDate =
+    period === "daily"
+      ? today
+      : period === "weekly"
+        ? subtractDays(startDate, -6)
+        : (() => {
+            const nextMonth = new Date(`${startDate}T00:00:00.000Z`);
+            nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+            return subtractDays(dateKeyFromUtc(nextMonth), 1);
+          })();
+  const to = new Date(Math.min(endExclusive, now.getTime() + 1)).toISOString();
   const dayExpression =
     db.dialect === "postgres"
       ? "TO_CHAR((created_at::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date, 'YYYY-MM-DD')"
@@ -131,28 +147,36 @@ export async function getDashboardReport(
     [from, to],
   );
 
+  const categoryTotals = new Map<DashboardCategory, number>();
+  const topProducts = productResult.rows.flatMap((row) => {
+    const category = normalizeCategory(row.category);
+    if (!category) return [];
+    const revenueCents = Number(row.revenue_cents);
+    categoryTotals.set(category, (categoryTotals.get(category) ?? 0) + revenueCents);
+    return [
+      {
+        category,
+        productId: row.product_id,
+        name: row.product_name,
+        quantity: Number(row.quantity),
+        revenueCents,
+      },
+    ];
+  });
+
   return {
     period,
     startDate,
-    endDate: today,
+    endDate: rangeEndDate,
     dailyRevenue: dailyResult.rows.map((row) => ({
       date: row.date,
       revenueCents: Number(row.revenue_cents),
       orders: Number(row.orders),
     })),
-    topProducts: productResult.rows.flatMap((row) => {
-      const category = normalizeCategory(row.category);
-      return category
-        ? [
-            {
-              category,
-              productId: row.product_id,
-              name: row.product_name,
-              quantity: Number(row.quantity),
-              revenueCents: Number(row.revenue_cents),
-            },
-          ]
-        : [];
-    }),
+    topProducts,
+    categoryTotals: [...categoryTotals].map(([category, revenueCents]) => ({
+      category,
+      revenueCents,
+    })),
   };
 }

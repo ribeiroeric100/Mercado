@@ -10,6 +10,17 @@ export const storeDays = [
 
 export type StoreDay = (typeof storeDays)[number];
 export type OpeningHours = Record<StoreDay, { open: boolean; opensAt: string; closesAt: string }>;
+export const couponCategoryScopes = [
+  "all",
+  "hortifruti",
+  "carnes",
+  "padaria",
+  "laticinios",
+  "bebidas",
+  "mercearia",
+  "limpeza",
+] as const;
+export type CouponCategoryScope = (typeof couponCategoryScopes)[number];
 
 export type ManagedBanner = {
   id: string;
@@ -24,6 +35,7 @@ export type ManagedBanner = {
 
 export type ManagedCoupon = {
   code: string;
+  categoryScope: CouponCategoryScope;
   discountType: "percent" | "fixed";
   discountValue: number;
   minimumOrderCents: number;

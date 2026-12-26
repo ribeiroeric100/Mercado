@@ -49,6 +49,7 @@ const sqliteSchema = `
     ends_at TEXT,
     usage_limit INTEGER CHECK (usage_limit IS NULL OR usage_limit >= 0),
     usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
+    category_scope TEXT NOT NULL DEFAULT 'all',
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
   );
   CREATE TABLE IF NOT EXISTS banners (
@@ -88,6 +89,7 @@ const sqliteSchema = `
     payment TEXT NOT NULL CHECK (payment IN ('pix', 'cartao', 'dinheiro')),
     cash_change_mode TEXT CHECK (cash_change_mode IN ('change', 'none')),
     cash_amount_cents INTEGER,
+    delivery_method TEXT NOT NULL DEFAULT 'delivery',
     subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
     discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
     total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
@@ -134,6 +136,7 @@ const postgresSchema = [
     ends_at TEXT,
     usage_limit INTEGER CHECK (usage_limit IS NULL OR usage_limit >= 0),
     usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
+    category_scope TEXT NOT NULL DEFAULT 'all',
     active SMALLINT NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
   )`,
   `CREATE TABLE IF NOT EXISTS banners (
@@ -173,6 +176,7 @@ const postgresSchema = [
     payment TEXT NOT NULL CHECK (payment IN ('pix', 'cartao', 'dinheiro')),
     cash_change_mode TEXT CHECK (cash_change_mode IN ('change', 'none')),
     cash_amount_cents INTEGER,
+    delivery_method TEXT NOT NULL DEFAULT 'delivery',
     subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
     discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
     total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
@@ -210,6 +214,14 @@ export function initializeSqliteDatabase(db: DatabaseSync): void {
   const orderItemColumns = db.prepare("PRAGMA table_info(order_items)").all() as { name: string }[];
   if (!orderItemColumns.some((column) => column.name === "category")) {
     db.exec("ALTER TABLE order_items ADD COLUMN category TEXT");
+  }
+  const orderColumns = db.prepare("PRAGMA table_info(orders)").all() as { name: string }[];
+  if (!orderColumns.some((column) => column.name === "delivery_method")) {
+    db.exec("ALTER TABLE orders ADD COLUMN delivery_method TEXT NOT NULL DEFAULT 'delivery'");
+  }
+  const couponColumns = db.prepare("PRAGMA table_info(coupons)").all() as { name: string }[];
+  if (!couponColumns.some((column) => column.name === "category_scope")) {
+    db.exec("ALTER TABLE coupons ADD COLUMN category_scope TEXT NOT NULL DEFAULT 'all'");
   }
 }
 
@@ -351,6 +363,12 @@ class PostgresDatabase implements SqlDatabase {
       "ALTER TABLE banners ADD COLUMN IF NOT EXISTS mobile_image_data_url TEXT",
     );
     await this.pool.query("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS category TEXT");
+    await this.pool.query(
+      "ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'delivery'",
+    );
+    await this.pool.query(
+      "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS category_scope TEXT NOT NULL DEFAULT 'all'",
+    );
   }
 }
 

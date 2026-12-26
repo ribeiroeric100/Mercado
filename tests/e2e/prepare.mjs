@@ -44,6 +44,7 @@ db.exec(`
       discount_value > 0 AND (discount_type = 'fixed' OR discount_value <= 100)
     ),
     minimum_order_cents INTEGER NOT NULL DEFAULT 0 CHECK (minimum_order_cents >= 0),
+    category_scope TEXT NOT NULL DEFAULT 'all',
     starts_at TEXT,
     ends_at TEXT,
     usage_limit INTEGER CHECK (usage_limit IS NULL OR usage_limit >= 0),
@@ -67,6 +68,11 @@ db.prepare(
     (id, name, description, price_cents, category, unit, stock, active)
    VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
 ).run("test-drink", "Refrigerante E2E", "Produto de teste", 525, "bebidas", "un", 20);
+db.prepare(
+  `INSERT INTO products
+    (id, name, description, price_cents, category, unit, stock, active)
+   VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+).run("test-bread", "Pão E2E", "Produto de teste", 700, "padaria", "un", 20);
 const openingHours = Object.fromEntries(
   ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"].map((day) => [
     day,
@@ -81,4 +87,8 @@ db.prepare(
   `INSERT INTO coupons (code, discount_type, discount_value, minimum_order_cents)
    VALUES (?, ?, ?, ?)`,
 ).run("E2E10", "percent", 10, 0);
+db.prepare(
+  `INSERT INTO coupons (code, discount_type, discount_value, minimum_order_cents, category_scope)
+   VALUES (?, ?, ?, ?, ?)`,
+).run("E2EBEBIDAS", "percent", 10, 0, "bebidas");
 db.close();

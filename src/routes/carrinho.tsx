@@ -20,7 +20,11 @@ function CartPage() {
   const [couponError, setCouponError] = useState("");
   const [couponPreview, setCouponPreview] = useState<
     | { valid: true; discountCents: number; totalCents: number }
-    | { valid: false; reason: "invalid" | "minimum_order"; minimumOrderCents: number }
+    | {
+        valid: false;
+        reason: "invalid" | "minimum_order" | "category_mismatch";
+        minimumOrderCents: number;
+      }
     | null
   >(null);
 
@@ -53,7 +57,7 @@ function CartPage() {
 
     const timer = window.setTimeout(() => {
       validateCouponFn({
-        data: { code, subtotalCents: Math.round(subtotal * 100) },
+        data: { code, items: detailed.map(({ product, qty }) => ({ id: product.id, qty })) },
       })
         .then((result) => {
           setCouponPreview(result);
@@ -75,7 +79,9 @@ function CartPage() {
             setCouponError(
               result.reason === "minimum_order"
                 ? `Pedido mínimo de ${formatBRL(result.minimumOrderCents / 100)}.`
-                : "Cupom inválido, expirado ou esgotado.",
+                : result.reason === "category_mismatch"
+                  ? "O cupom não se aplica aos produtos desta cesta."
+                  : "Cupom inválido, expirado ou esgotado.",
             );
           }
         })
@@ -87,7 +93,7 @@ function CartPage() {
     }, 300);
 
     return () => window.clearTimeout(timer);
-  }, [coupon, subtotal]);
+  }, [coupon, detailed]);
 
   const applyCoupon = () => {
     const code = coupon.trim().toUpperCase();

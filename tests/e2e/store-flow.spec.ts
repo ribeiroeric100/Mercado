@@ -101,14 +101,18 @@ test("cliente retorna do WhatsApp à confirmação sem cair em uma aba em branco
   await expect(page).toHaveURL(/\/pedido-confirmado$/);
   await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Voltar ao site" })).toBeVisible();
-  expect(message).toMatch(/^Olá! Fiz o pedido \*[^*]+\*\./);
-  expect(message).toContain("Meu nome é Cliente de Teste e meu WhatsApp é 11999990000.");
-  expect(message).toContain("*Itens do pedido:*\n• 1x Refrigerante E2E (un) — R$ 5,25");
-  expect(message).toContain("*Endereço de entrega:*\nRua de Teste, 10 - Centro");
-  expect(message).toContain("*Subtotal:* R$ 5,25");
-  expect(message).toContain("*Cupom utilizado:* Não utilizei");
-  expect(message).toContain("*Total:* R$ 5,25");
-  expect(message).toContain("*Forma de pagamento:* Pix");
+  await expect(page.getByRole("img", { name: /Comprovante do pedido/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Baixar imagem para anexar/ })).toHaveAttribute(
+    "download",
+    /^pedido-VM-.*\.png$/,
+  );
+  expect(message).toMatch(/^\*NOVO PEDIDO - VERDEMAR\*\nPedido VM-/);
+  expect(message).toContain("*ITENS*\n1x Refrigerante E2E — R$ 5,25");
+  expect(message).toContain("Subtotal: R$ 5,25");
+  expect(message).toContain("*TOTAL: R$ 5,25*");
+  expect(message).toContain("*ENTREGA*\nCliente de Teste\nRua de Teste, 10 - Centro");
+  expect(message).toContain("*PAGAMENTO*\nPix");
+  expect(message).not.toContain("Cupom");
 });
 
 test("mensagem do WhatsApp informa o cupom e o desconto usados", async ({ page }) => {
@@ -126,11 +130,58 @@ test("mensagem do WhatsApp informa o cupom e o desconto usados", async ({ page }
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
 
-  expect(message).toContain("*Subtotal:* R$ 5,25");
-  expect(message).toContain("*Cupom utilizado:* E2E10");
-  expect(message).toContain("*Desconto:* -R$ 0,52");
-  expect(message).toContain("*Total:* R$ 4,73");
-  expect(message).toContain("*Forma de pagamento:* Pix");
+  expect(message).toContain("Subtotal: R$ 5,25");
+  expect(message).toContain("Cupom E2E10: -R$ 0,52");
+  expect(message).toContain("*TOTAL: R$ 4,73*");
+  expect(message).toContain("*PAGAMENTO*\nPix");
+});
+
+test("cupom de categoria desconta apenas os produtos elegíveis", async ({ page, browser }) => {
+  await addProductAndOpenCheckout(page, "E2EBEBIDAS");
+  await expect(page.getByText("Desconto E2EBEBIDAS")).toBeVisible();
+  await expect(page.getByText("R$ 4,73").first()).toBeVisible();
+
+  const isolatedContext = await browser.newContext();
+  const breadPage = await isolatedContext.newPage();
+  try {
+    await breadPage.goto("/");
+    await breadPage.getByRole("link", { name: "Pão E2E" }).first().click();
+    await breadPage.getByRole("button", { name: /Colocar na cesta/ }).click();
+    await breadPage.getByRole("button", { name: /Abrir cesta/ }).click();
+    await breadPage.getByRole("button", { name: "Confirmar compra" }).click();
+    await expect(breadPage).toHaveURL(/\/carrinho$/);
+    await breadPage.getByPlaceholder("Código do cupom").fill("E2EBEBIDAS");
+    await breadPage.getByRole("button", { name: "Usar no pedido" }).click();
+    await expect(
+      breadPage.getByText("O cupom não se aplica aos produtos desta cesta."),
+    ).toBeVisible();
+  } finally {
+    await isolatedContext.close();
+  }
+});
+
+test("pedido para retirada informa troco no WhatsApp sem endereço", async ({ page }) => {
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
+  await addProductAndOpenCheckout(page);
+  await fillCheckout(page);
+  await page.getByRole("button", { name: "Buscar na loja" }).click();
+  await page.getByRole("button", { name: "Dinheiro" }).click();
+  await page.getByRole("button", { name: "Preciso de troco", exact: true }).click();
+  await page.getByLabel("Troco para quanto?").fill("100");
+
+  await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+  const message = getWhatsAppMessage(page.url());
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
+  await expect(page.getByText("Retirada na loja").first()).toBeVisible();
+  expect(message).toContain("*ENTREGA*\nCliente de Teste\nRetirada na loja");
+  expect(message).not.toContain("Rua de Teste");
+  expect(message).toContain("Troco para R$ 100,00 (levar R$ 94,75)");
 });
 
 test("confirmação mantém os botões de WhatsApp e de retorno ao site", async ({ page }) => {
@@ -173,7 +224,9 @@ test("dashboard agrega vendas e pedidos podem ser filtrados por dia e ano", asyn
   await adminPage.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(adminPage.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(adminPage.getByText("Faturamento", { exact: true }).first()).toBeVisible();
-  const beverages = adminPage.getByRole("heading", { name: "Bebidas" }).locator("..");
+  const beverages = adminPage
+    .getByRole("heading", { name: "Bebidas" })
+    .locator("xpath=ancestor::article[1]");
   await expect(beverages.getByText("Refrigerante E2E")).toBeVisible();
   await expect(beverages.getByText(/\d+ vendidos/)).toBeVisible();
 
@@ -181,9 +234,13 @@ test("dashboard agrega vendas e pedidos podem ser filtrados por dia e ano", asyn
   await expect(adminPage.getByRole("heading", { name: "Por semana" })).toBeVisible();
   await adminPage.getByRole("button", { name: "Mensal" }).click();
   await expect(adminPage.getByRole("heading", { name: "Por mês" })).toBeVisible();
+  await expect(adminPage.getByLabel("Selecionar mês")).toBeVisible();
 
   await adminPage.getByRole("link", { name: "Pedidos", exact: true }).click();
   await adminPage.getByLabel("Filtrar pedidos por período").selectOption("year");
+  await expect(adminPage.getByText("Cliente de Teste").first()).toBeVisible();
+  await adminPage.getByLabel("Filtrar pedidos por período").selectOption("month");
+  await expect(adminPage.getByLabel("Escolher mês dos pedidos")).toBeVisible();
   await expect(adminPage.getByText("Cliente de Teste").first()).toBeVisible();
   await adminPage.getByLabel("Filtrar pedidos por período").selectOption("day");
   await expect(adminPage.getByLabel("Escolher dia dos pedidos")).toBeVisible();
@@ -256,8 +313,28 @@ test("painel salva banners para PC e celular e a loja seleciona pela tela", asyn
   await page.getByRole("button", { name: "Cadastrar banner" }).click();
   await expect(page.getByRole("status")).toContainText("Banner cadastrado.");
 
+  await page.getByLabel("Título").fill("Segundo banner E2E");
+  await page.getByPlaceholder("/produtos").fill("/produtos");
+  await page.getByLabel("Imagem do banner para PC").setInputFiles({
+    name: "banner-pc-2.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(desktopBannerDataUrl.split(",")[1], "base64"),
+  });
+  await page.getByLabel("Imagem do banner para celular").setInputFiles({
+    name: "banner-celular-2.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(mobileBannerDataUrl.split(",")[1], "base64"),
+  });
+  await page.getByRole("button", { name: "Cadastrar banner" }).click();
+  await expect(page.getByRole("status")).toContainText("Banner cadastrado.");
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
+  const secondBannerDot = page.getByRole("button", { name: "Exibir banner 2" });
+  await expect(secondBannerDot).toBeVisible();
+  await secondBannerDot.click();
+  await expect(page.getByRole("link", { name: "Segundo banner E2E" })).toBeVisible();
+  await page.getByRole("button", { name: "Exibir banner 1" }).click();
   const banner = page.getByRole("link", { name: "Banner responsivo E2E" });
   const image = banner.locator("img");
   await expect

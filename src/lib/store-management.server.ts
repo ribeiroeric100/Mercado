@@ -2,8 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { SqlDatabase } from "./database.server";
 import { getDatabase } from "./orders.server";
 import { isValidImageDataUrl } from "./image-validation.server";
-import type { ManagedBanner, ManagedCoupon, OpeningHours, StoreSettings } from "./store-types";
-import { storeDays } from "./store-types";
+import type {
+  CouponCategoryScope,
+  ManagedBanner,
+  ManagedCoupon,
+  OpeningHours,
+  StoreSettings,
+} from "./store-types";
+import { couponCategoryScopes, storeDays } from "./store-types";
 
 const maximumBannerImageSize = 3_145_728;
 
@@ -13,6 +19,7 @@ export type SaveBannerInput = Omit<ManagedBanner, "id" | "mobileImageDataUrl"> &
 };
 export type SaveCouponInput = {
   code: string;
+  categoryScope: CouponCategoryScope;
   discountType: "percent" | "fixed";
   discountValue: string;
   minimumOrder: string;
@@ -21,6 +28,12 @@ export type SaveCouponInput = {
   usageLimit: number | null;
   active: boolean;
 };
+
+function readCouponCategoryScope(value: string): CouponCategoryScope {
+  const scope = couponCategoryScopes.find((categoryScope) => categoryScope === value);
+  if (!scope) throw new Error("O banco contém um escopo de cupom desconhecido.");
+  return scope;
+}
 
 export class StoreManagementError extends Error {
   readonly code:
@@ -232,18 +245,20 @@ export async function listManagedCoupons(db: SqlDatabase): Promise<ManagedCoupon
     discount_type: "percent" | "fixed";
     discount_value: number;
     minimum_order_cents: number;
+    category_scope: string;
     starts_at: string | null;
     ends_at: string | null;
     usage_limit: number | null;
     usage_count: number;
     active: number;
   }>(
-    `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
+    `SELECT code, discount_type, discount_value, minimum_order_cents, category_scope, starts_at,
               ends_at, usage_limit, usage_count, active
        FROM coupons ORDER BY code`,
   );
   return rows.map((row) => ({
     code: row.code,
+    categoryScope: readCouponCategoryScope(row.category_scope),
     discountType: row.discount_type,
     discountValue: row.discount_value,
     minimumOrderCents: row.minimum_order_cents,
@@ -268,6 +283,7 @@ export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promi
         : NaN
       : parseMoney(rawDiscount);
   const minimumOrderCents = parseMoney(input.minimumOrder);
+  const categoryScope = input.categoryScope;
   const startsAt = couponDate(input.startsAt);
   const endsAt = couponDate(input.endsAt);
   if (
@@ -283,13 +299,14 @@ export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promi
 
   await db.query(
     `INSERT INTO coupons
-       (code, discount_type, discount_value, minimum_order_cents, starts_at,
+       (code, discount_type, discount_value, minimum_order_cents, category_scope, starts_at,
         ends_at, usage_limit, active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT(code) DO UPDATE SET
        discount_type = excluded.discount_type,
        discount_value = excluded.discount_value,
        minimum_order_cents = excluded.minimum_order_cents,
+       category_scope = excluded.category_scope,
        starts_at = excluded.starts_at,
        ends_at = excluded.ends_at,
        usage_limit = excluded.usage_limit,
@@ -299,6 +316,7 @@ export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promi
       input.discountType,
       discountValue,
       minimumOrderCents,
+      categoryScope,
       startsAt,
       endsAt,
       input.usageLimit,
@@ -310,13 +328,14 @@ export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promi
     discount_type: "percent" | "fixed";
     discount_value: number;
     minimum_order_cents: number;
+    category_scope: string;
     starts_at: string | null;
     ends_at: string | null;
     usage_limit: number | null;
     usage_count: number;
     active: number;
   }>(
-    `SELECT code, discount_type, discount_value, minimum_order_cents, starts_at,
+    `SELECT code, discount_type, discount_value, minimum_order_cents, category_scope, starts_at,
               ends_at, usage_limit, usage_count, active FROM coupons WHERE code = $1`,
     [code],
   );
@@ -324,6 +343,7 @@ export async function saveCoupon(db: SqlDatabase, input: SaveCouponInput): Promi
   if (!coupon) throw new Error("O cupom salvo não foi encontrado no banco de dados.");
   return {
     code: coupon.code,
+    categoryScope: readCouponCategoryScope(coupon.category_scope),
     discountType: coupon.discount_type,
     discountValue: coupon.discount_value,
     minimumOrderCents: coupon.minimum_order_cents,

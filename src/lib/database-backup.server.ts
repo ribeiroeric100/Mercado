@@ -38,6 +38,7 @@ const backupTables = {
     "ends_at",
     "usage_limit",
     "usage_count",
+    "category_scope",
     "active",
   ],
   banners: [
@@ -66,6 +67,7 @@ const backupTables = {
     "payment",
     "cash_change_mode",
     "cash_amount_cents",
+    "delivery_method",
     "subtotal_cents",
     "discount_cents",
     "total_cents",

@@ -11,6 +11,8 @@ import {
 } from "recharts";
 import {
   Bell,
+  ChevronLeft,
+  ChevronRight,
   ImagePlus,
   Pencil,
   Plus,
@@ -681,8 +683,9 @@ function formatBrazilDate(dateKey: string): string {
 }
 
 function getOrderDateRange(
-  mode: "all" | "day" | "year",
+  mode: "all" | "day" | "month" | "year",
   selectedDay: string,
+  selectedMonth: string,
   selectedYear: string,
 ): { from: string; to: string } | null {
   if (mode === "day" && selectedDay) {
@@ -690,6 +693,15 @@ function getOrderDateRange(
     return {
       from: new Date(`${selectedDay}T00:00:00-03:00`).toISOString(),
       to: new Date(`${nextDay}T00:00:00-03:00`).toISOString(),
+    };
+  }
+  if (mode === "month" && /^\d{4}-\d{2}$/.test(selectedMonth)) {
+    const nextMonth = new Date(`${selectedMonth}-01T00:00:00.000Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const nextMonthKey = nextMonth.toISOString().slice(0, 7);
+    return {
+      from: new Date(`${selectedMonth}-01T00:00:00-03:00`).toISOString(),
+      to: new Date(`${nextMonthKey}-01T00:00:00-03:00`).toISOString(),
     };
   }
   const year = Number(selectedYear);
@@ -706,6 +718,7 @@ function getOrderDateRange(
 
 function SalesDashboardPage() {
   const [period, setPeriod] = useState<DashboardPeriod>("daily");
+  const [anchorDate, setAnchorDate] = useState(getBrazilDateKey());
   const [report, setReport] = useState<DashboardReport | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [pageError, setPageError] = useState("");
@@ -714,14 +727,14 @@ function SalesDashboardPage() {
   const refreshReport = useCallback(async () => {
     setPageError("");
     try {
-      setReport(await getDashboardReportFn({ data: { period } }));
+      setReport(await getDashboardReportFn({ data: { period, anchorDate } }));
     } catch (error) {
       console.error("Não foi possível carregar o faturamento do painel.", error);
       setPageError("Não foi possível carregar os dados de faturamento. Tente atualizar.");
     } finally {
       setIsLoading(false);
     }
-  }, [period]);
+  }, [period, anchorDate]);
 
   useEffect(() => {
     void refreshReport();
@@ -729,61 +742,22 @@ function SalesDashboardPage() {
 
   const chartData = useMemo(() => {
     if (!report) return [];
-    const today = getBrazilDateKey();
     const keys: string[] = [];
-    const bucketByDay = new Map<string, string>();
-
-    if (period === "daily") {
-      for (let offset = 13; offset >= 0; offset -= 1) {
-        const key = moveDateKey(today, -offset);
-        keys.push(key);
-        bucketByDay.set(key, key);
-      }
-    } else if (period === "weekly") {
-      const currentWeek = mondayDateKey(today);
-      for (let offset = 11; offset >= 0; offset -= 1) {
-        keys.push(moveDateKey(currentWeek, -offset * 7));
-      }
-      for (const day of report.dailyRevenue) {
-        bucketByDay.set(day.date, mondayDateKey(day.date));
-      }
-    } else {
-      const firstMonth = new Date(`${today.slice(0, 7)}-01T00:00:00.000Z`);
-      firstMonth.setUTCMonth(firstMonth.getUTCMonth() - 11);
-      for (let offset = 0; offset < 12; offset += 1) {
-        const month = new Date(firstMonth);
-        month.setUTCMonth(firstMonth.getUTCMonth() + offset);
-        keys.push(month.toISOString().slice(0, 7));
-      }
-      for (const day of report.dailyRevenue) {
-        bucketByDay.set(day.date, day.date.slice(0, 7));
-      }
+    for (let date = report.startDate; date <= report.endDate; date = moveDateKey(date, 1)) {
+      keys.push(date);
     }
-
-    const totals = new Map<string, { revenueCents: number; orders: number }>();
-    for (const day of report.dailyRevenue) {
-      const bucket = bucketByDay.get(day.date) ?? day.date;
-      const current = totals.get(bucket) ?? { revenueCents: 0, orders: 0 };
-      totals.set(bucket, {
-        revenueCents: current.revenueCents + day.revenueCents,
-        orders: current.orders + day.orders,
-      });
-    }
+    const totals = new Map<string, { revenueCents: number; orders: number }>(
+      report.dailyRevenue.map((day) => [
+        day.date,
+        { revenueCents: day.revenueCents, orders: day.orders },
+      ]),
+    );
     return keys.map((key) => {
       const totalsForKey = totals.get(key) ?? { revenueCents: 0, orders: 0 };
-      const dateLabel =
-        period === "monthly"
-          ? new Date(`${key}-01T12:00:00.000Z`).toLocaleDateString("pt-BR", {
-              month: "short",
-              year: "2-digit",
-              timeZone: "UTC",
-            })
-          : period === "weekly"
-            ? formatBrazilDate(key)
-            : formatBrazilDate(key).slice(0, 5);
+      const dateLabel = formatBrazilDate(key).slice(0, 5);
       return { key, dateLabel, ...totalsForKey };
     });
-  }, [period, report]);
+  }, [report]);
 
   useEffect(() => {
     setSelectedIndex(Math.max(0, chartData.length - 1));
@@ -796,6 +770,56 @@ function SalesDashboardPage() {
     report && chartData.length
       ? `${formatBrazilDate(report.startDate)} a ${formatBrazilDate(report.endDate)}`
       : "";
+  const today = getBrazilDateKey();
+  const currentWeek = mondayDateKey(today);
+  const currentMonth = `${today.slice(0, 7)}-01`;
+  const isCurrentPeriod =
+    period === "weekly"
+      ? anchorDate === currentWeek
+      : period === "monthly"
+        ? anchorDate === currentMonth
+        : true;
+  const periodOptions =
+    period === "weekly"
+      ? Array.from({ length: 104 }, (_, offset) => {
+          const start = moveDateKey(currentWeek, -offset * 7);
+          return {
+            value: start,
+            label: `Semana de ${formatBrazilDate(start)} a ${formatBrazilDate(moveDateKey(start, 6))}`,
+          };
+        })
+      : period === "monthly"
+        ? Array.from({ length: 36 }, (_, offset) => {
+            const month = new Date(`${currentMonth}T00:00:00.000Z`);
+            month.setUTCMonth(month.getUTCMonth() - offset);
+            const value = month.toISOString().slice(0, 7) + "-01";
+            return {
+              value,
+              label: new Date(`${value}T12:00:00.000Z`).toLocaleDateString("pt-BR", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              }),
+            };
+          })
+        : [];
+  const moveSelectedPeriod = (amount: number) => {
+    if (period === "weekly") setAnchorDate(moveDateKey(anchorDate, amount * 7));
+    if (period === "monthly") {
+      const month = new Date(`${anchorDate}T00:00:00.000Z`);
+      month.setUTCMonth(month.getUTCMonth() + amount);
+      setAnchorDate(`${month.toISOString().slice(0, 7)}-01`);
+    }
+  };
+  const topCategoryCards = dashboardCategories
+    .map((category) => ({
+      ...category,
+      revenueCents:
+        report?.categoryTotals.find((total) => total.category === category.id)?.revenueCents ?? 0,
+      products:
+        report?.topProducts.filter((product) => product.category === category.id).slice(0, 5) ?? [],
+    }))
+    .sort((left, right) => right.revenueCents - left.revenueCents);
 
   return (
     <div className="min-h-screen bg-background lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
@@ -823,28 +847,79 @@ function SalesDashboardPage() {
 
           <AdminMobileNavigation active="dashboard" />
 
-          <section aria-label="Período do faturamento" className="mb-4 flex flex-wrap gap-2">
-            {(
-              [
-                ["daily", "Diário"],
-                ["weekly", "Semanal"],
-                ["monthly", "Mensal"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={period === value}
-                onClick={() => setPeriod(value)}
-                className={`h-11 rounded-lg border px-5 text-sm font-semibold transition ${
-                  period === value
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-foreground hover:bg-surface"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <section
+            aria-label="Período do faturamento"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3"
+          >
+            <div className="flex rounded-xl bg-surface p-1">
+              {(
+                [
+                  ["daily", "Diário"],
+                  ["weekly", "Semanal"],
+                  ["monthly", "Mensal"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={period === value}
+                  onClick={() => {
+                    setPeriod(value);
+                    setAnchorDate(
+                      value === "weekly" ? currentWeek : value === "monthly" ? currentMonth : today,
+                    );
+                  }}
+                  className={`h-11 rounded-lg px-4 text-sm font-semibold transition ${
+                    period === value
+                      ? "bg-primary text-primary-foreground"
+                      : "text-foreground hover:bg-card"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {period !== "daily" && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => moveSelectedPeriod(-1)}
+                  aria-label={period === "weekly" ? "Semana anterior" : "Mês anterior"}
+                  className="grid h-11 w-11 place-items-center rounded-lg border border-primary text-primary hover:bg-primary-soft"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <select
+                  aria-label={period === "weekly" ? "Selecionar semana" : "Selecionar mês"}
+                  value={period === "weekly" ? mondayDateKey(anchorDate) : anchorDate}
+                  onChange={(event) => setAnchorDate(event.target.value)}
+                  className="h-11 min-w-52 max-w-full rounded-lg border border-border bg-card px-3 text-sm font-semibold sm:min-w-72"
+                >
+                  {periodOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => moveSelectedPeriod(1)}
+                  disabled={isCurrentPeriod}
+                  aria-label={period === "weekly" ? "Próxima semana" : "Próximo mês"}
+                  className="grid h-11 w-11 place-items-center rounded-lg border border-primary text-primary hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnchorDate(period === "weekly" ? currentWeek : currentMonth)}
+                  disabled={isCurrentPeriod}
+                  className="h-11 rounded-lg border border-primary px-4 text-sm font-semibold text-primary hover:bg-primary-soft disabled:cursor-default disabled:opacity-50"
+                >
+                  {period === "weekly" ? "Esta semana" : "Este mês"}
+                </button>
+              </div>
+            )}
           </section>
 
           {pageError && (
@@ -910,7 +985,11 @@ function SalesDashboardPage() {
                     }}
                   >
                     <CartesianGrid vertical={false} stroke="var(--border)" />
-                    <XAxis dataKey="dateLabel" tick={{ fontSize: 12 }} />
+                    <XAxis
+                      dataKey="dateLabel"
+                      interval={period === "monthly" ? 3 : 0}
+                      tick={{ fontSize: 12 }}
+                    />
                     <YAxis
                       width={76}
                       tick={{ fontSize: 11 }}
@@ -951,39 +1030,63 @@ function SalesDashboardPage() {
               Mais vendidos por categoria
             </h2>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {dashboardCategories.map((category) => {
-                const products =
-                  report?.topProducts
-                    .filter((product) => product.category === category.id)
-                    .slice(0, 5) ?? [];
+              {topCategoryCards.map((category) => {
+                const maxRevenue = Math.max(
+                  1,
+                  ...category.products.map((product) => product.revenueCents),
+                );
                 return (
                   <article
                     key={category.id}
-                    className="rounded-xl border border-border bg-card p-4 sm:p-5"
+                    className="overflow-hidden rounded-xl border border-border bg-card"
                   >
-                    <h3 className="text-base font-bold">{category.label}</h3>
-                    {products.length ? (
-                      <ol className="mt-3 space-y-3">
-                        {products.map((product, index) => (
+                    <header className="flex items-center justify-between gap-3 bg-primary px-5 py-4 text-primary-foreground">
+                      <h3 className="text-lg font-bold">{category.label}</h3>
+                      <span className="shrink-0 text-sm font-bold">
+                        {formatBRL(category.revenueCents / 100)}
+                      </span>
+                    </header>
+                    {category.products.length ? (
+                      <ol className="space-y-5 p-5">
+                        {category.products.map((product, index) => (
                           <li
                             key={`${product.productId}-${product.name}`}
-                            className="flex items-start justify-between gap-3 text-sm"
+                            className="grid grid-cols-[36px_minmax(0,1fr)] items-center gap-x-3 gap-y-1"
                           >
-                            <span className="min-w-0">
-                              <span className="mr-2 font-semibold text-primary">{index + 1}.</span>
-                              {product.name}
-                              <span className="mt-0.5 block pl-5 text-xs text-muted-foreground">
+                            <span
+                              className={`row-span-3 grid h-9 w-9 place-items-center rounded-full text-sm font-bold ${
+                                index === 0
+                                  ? "bg-accent text-accent-foreground"
+                                  : "bg-surface text-foreground"
+                              }`}
+                            >
+                              {index + 1}
+                            </span>
+                            <div className="flex min-w-0 items-baseline justify-between gap-2 text-sm">
+                              <span className="truncate font-semibold">{product.name}</span>
+                              <span className="shrink-0">
                                 {product.quantity.toLocaleString("pt-BR")} vendidos
                               </span>
-                            </span>
-                            <span className="shrink-0 font-semibold">
+                            </div>
+                            <div
+                              className="h-1.5 overflow-hidden rounded-full bg-surface"
+                              aria-label={`${Math.round((product.revenueCents / maxRevenue) * 100)}% do maior faturamento na categoria`}
+                            >
+                              <div
+                                className="h-full rounded-full bg-chart-1"
+                                style={{
+                                  width: `${Math.max(3, (product.revenueCents / maxRevenue) * 100)}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="text-xs text-muted-foreground">
                               {formatBRL(product.revenueCents / 100)}
                             </span>
                           </li>
                         ))}
                       </ol>
                     ) : (
-                      <p className="mt-3 text-sm text-muted-foreground">
+                      <p className="p-5 text-sm text-muted-foreground">
                         Nenhuma venda neste período.
                       </p>
                     )}
@@ -1016,8 +1119,9 @@ function OrderManagementPage() {
   const [orders, setOrders] = useState<ManagedOrder[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | OrderStatus>("todos");
-  const [dateMode, setDateMode] = useState<"all" | "day" | "year">("all");
+  const [dateMode, setDateMode] = useState<"all" | "day" | "month" | "year">("all");
   const [selectedDay, setSelectedDay] = useState(getBrazilDateKey());
+  const [selectedMonth, setSelectedMonth] = useState(getBrazilDateKey().slice(0, 7));
   const [selectedYear, setSelectedYear] = useState(getBrazilDateKey().slice(0, 4));
   const [pageError, setPageError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -1031,11 +1135,15 @@ function OrderManagementPage() {
     setPageError("");
     setIsRefreshing(true);
     try {
-      const range = getOrderDateRange(dateMode, selectedDay, selectedYear);
+      const range = getOrderDateRange(dateMode, selectedDay, selectedMonth, selectedYear);
       if (dateMode !== "all" && !range) {
         setOrders([]);
         setPageError(
-          dateMode === "day" ? "Escolha um dia válido para filtrar." : "Informe um ano válido.",
+          dateMode === "day"
+            ? "Escolha um dia válido para filtrar."
+            : dateMode === "month"
+              ? "Escolha um mês válido."
+              : "Informe um ano válido.",
         );
         return;
       }
@@ -1058,7 +1166,7 @@ function OrderManagementPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [dateMode, selectedDay, selectedYear]);
+  }, [dateMode, selectedDay, selectedMonth, selectedYear]);
 
   useEffect(() => {
     void refreshOrders();
@@ -1216,13 +1324,14 @@ function OrderManagementPage() {
                   value={dateMode}
                   onChange={(event) => {
                     knownOrderNumbers.current = null;
-                    setDateMode(event.target.value as "all" | "day" | "year");
+                    setDateMode(event.target.value as "all" | "day" | "month" | "year");
                   }}
                   aria-label="Filtrar pedidos por período"
                   className={inputClass}
                 >
                   <option value="all">Mais recentes</option>
                   <option value="day">Dia específico</option>
+                  <option value="month">Mês específico</option>
                   <option value="year">Ano inteiro</option>
                 </select>
               </label>
@@ -1239,6 +1348,23 @@ function OrderManagementPage() {
                       setSelectedDay(event.target.value);
                     }}
                     aria-label="Escolher dia dos pedidos"
+                    className={inputClass}
+                  />
+                </label>
+              )}
+              {dateMode === "month" && (
+                <label className="block min-w-48">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Mês
+                  </span>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(event) => {
+                      knownOrderNumbers.current = null;
+                      setSelectedMonth(event.target.value);
+                    }}
+                    aria-label="Escolher mês dos pedidos"
                     className={inputClass}
                   />
                 </label>
@@ -1338,10 +1464,18 @@ function OrderManagementPage() {
                         {order.form.telefone}
                       </a>
                       <p className="mt-2 text-sm leading-5">
-                        {order.form.rua}, {order.form.numero}
-                        <br />
-                        {order.form.bairro}
-                        {order.form.complemento ? ` · ${order.form.complemento}` : ""}
+                        <strong>
+                          {order.deliveryMethod === "pickup" ? "Retirada na loja" : "Entrega"}
+                        </strong>
+                        {order.deliveryMethod === "delivery" && (
+                          <>
+                            <br />
+                            {order.form.rua}, {order.form.numero}
+                            <br />
+                            {order.form.bairro}
+                            {order.form.complemento ? ` · ${order.form.complemento}` : ""}
+                          </>
+                        )}
                       </p>
                       <p className="mt-3 text-sm">
                         Pagamento: <strong>{paymentLabels[order.payment]}</strong>

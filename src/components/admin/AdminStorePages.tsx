@@ -18,15 +18,17 @@ import {
   getAdminPushPublicKeyFn,
   saveAdminPushSubscriptionFn,
 } from "@/lib/api/admin-push.functions";
-import { formatBRL } from "@/lib/products";
+import { categoryTabs, formatBRL } from "@/lib/products";
 import type {
   ManagedBanner,
   ManagedCoupon,
+  CouponCategoryScope,
   OpeningHours,
   StoreDay,
   StoreSettings,
 } from "@/lib/store-types";
 import { storeDays } from "@/lib/store-types";
+import { couponCategoryScopes } from "@/lib/store-types";
 import { AdminMobileNavigation, AdminNavigation } from "./AdminNavigation";
 
 const fieldClass =
@@ -515,6 +517,7 @@ export function BannerManagementPage() {
 
 type CouponDraft = {
   code: string;
+  categoryScope: CouponCategoryScope;
   discountType: "percent" | "fixed";
   discountValue: string;
   minimumOrder: string;
@@ -526,6 +529,7 @@ type CouponDraft = {
 
 const emptyCoupon: CouponDraft = {
   code: "",
+  categoryScope: "all",
   discountType: "percent",
   discountValue: "",
   minimumOrder: "0",
@@ -590,6 +594,7 @@ export function CouponManagementPage() {
         data: {
           coupon: {
             code: draft.code,
+            categoryScope: draft.categoryScope,
             discountType: draft.discountType,
             discountValue: draft.discountValue,
             minimumOrder: draft.minimumOrder,
@@ -623,6 +628,7 @@ export function CouponManagementPage() {
     setEditingCode(coupon.code);
     setDraft({
       code: coupon.code,
+      categoryScope: coupon.categoryScope,
       discountType: coupon.discountType,
       discountValue:
         coupon.discountType === "percent"
@@ -725,6 +731,30 @@ export function CouponManagementPage() {
               disabled={Boolean(editingCode)}
               className={fieldClass}
             />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+              Produtos válidos
+            </span>
+            <select
+              value={draft.categoryScope}
+              onChange={(event) => {
+                const scope = couponCategoryScopes.find(
+                  (categoryScope) => categoryScope === event.target.value,
+                );
+                if (scope) updateDraft("categoryScope", scope);
+              }}
+              className={fieldClass}
+            >
+              <option value="all">Todo o site</option>
+              {categoryTabs
+                .filter((category) => category.id !== "ofertas")
+                .map((category) => (
+                  <option key={category.id} value={category.id}>
+                    Somente {category.name.toLocaleLowerCase("pt-BR")}
+                  </option>
+                ))}
+            </select>
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-muted-foreground">

@@ -21,6 +21,7 @@ const orderDateRangeSchema = z
 
 const dashboardPeriodSchema = z.object({
   period: z.enum(["daily", "weekly", "monthly"]),
+  anchorDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
 const statusSchema = z.object({
@@ -40,7 +41,7 @@ export const getDashboardReportFn = createServerFn({ method: "POST" })
   .validator(dashboardPeriodSchema)
   .handler(async ({ data }) => {
     await assertAdminSession();
-    return getDashboardReport(data.period, getDatabase());
+    return getDashboardReport(data.period, data.anchorDate, getDatabase());
   });
 
 export const updateOrderStatusFn = createServerFn({ method: "POST" })

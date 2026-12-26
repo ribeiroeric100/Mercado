@@ -4,6 +4,7 @@ export { getDatabase } from "./database.server";
 import type {
   CashChangeMode,
   ManagedOrder,
+  DeliveryMethod,
   OrderForm,
   OrderStatus,
   Payment,
@@ -12,6 +13,7 @@ import type {
 
 export type CreateOrderInput = {
   form: OrderForm;
+  deliveryMethod: DeliveryMethod;
   payment: Payment;
   cashChangeMode: CashChangeMode;
   cashAmount: string;
@@ -26,7 +28,8 @@ export type OrderErrorCode =
   | "invalid_coupon"
   | "cash_choice_required"
   | "invalid_cash_amount"
-  | "cash_below_total";
+  | "cash_below_total"
+  | "coupon_category_mismatch";
 
 export class OrderCreationError extends Error {
   readonly code: OrderErrorCode;
@@ -65,15 +68,64 @@ function calculateDiscount(
   return Math.min(Math.floor((subtotalCents * discountValue) / 100), subtotalCents);
 }
 
+function matchesCouponScope(category: string, scope: string): boolean {
+  if (scope === "all") return true;
+  if (scope === "hortifruti") return category === "frutas" || category === "verduras";
+  return category === scope;
+}
+
+async function getEligibleSubtotal(
+  db: SqlDatabase,
+  scope: string,
+  items: { id: string; qty: number }[],
+): Promise<{ subtotalCents: number; eligibleSubtotalCents: number; eligibleItemCount: number }> {
+  const ids = [...new Set(items.map((item) => item.id))];
+  if (ids.length === 0) {
+    return { subtotalCents: 0, eligibleSubtotalCents: 0, eligibleItemCount: 0 };
+  }
+  const placeholders = ids.map((_, index) => `$${index + 1}`).join(", ");
+  const { rows } = await db.query<{
+    id: string;
+    category: string;
+    price_cents: number;
+    promo_price_cents: number | null;
+  }>(
+    `SELECT id, category, price_cents, promo_price_cents FROM products
+     WHERE active = 1 AND id IN (${placeholders})`,
+    ids,
+  );
+  const products = new Map(rows.map((row) => [row.id, row]));
+  let subtotalCents = 0;
+  let eligibleSubtotalCents = 0;
+  let eligibleItemCount = 0;
+  for (const item of items) {
+    const product = products.get(item.id);
+    if (!product) continue;
+    const unitPrice =
+      product.promo_price_cents !== null &&
+      product.promo_price_cents > 0 &&
+      product.promo_price_cents < product.price_cents
+        ? product.promo_price_cents
+        : product.price_cents;
+    const lineTotal = unitPrice * item.qty;
+    subtotalCents += lineTotal;
+    if (matchesCouponScope(product.category, scope)) {
+      eligibleSubtotalCents += lineTotal;
+      eligibleItemCount += item.qty;
+    }
+  }
+  return { subtotalCents, eligibleSubtotalCents, eligibleItemCount };
+}
+
 export async function validateCoupon(
   db: SqlDatabase,
   code: string,
-  subtotalCents: number,
+  items: { id: string; qty: number }[],
 ): Promise<
   | { valid: true; discountCents: number; totalCents: number; minimumOrderCents: number }
   | {
       valid: false;
-      reason: "invalid" | "minimum_order";
+      reason: "invalid" | "minimum_order" | "category_mismatch";
       minimumOrderCents: number;
     }
 > {
@@ -87,8 +139,9 @@ export async function validateCoupon(
     discount_type: "percent" | "fixed";
     discount_value: number;
     minimum_order_cents: number;
+    category_scope: string;
   }>(
-    `SELECT discount_type, discount_value, minimum_order_cents
+    `SELECT discount_type, discount_value, minimum_order_cents, category_scope
        FROM coupons
        WHERE code = $1 AND active = 1
          AND (starts_at IS NULL OR starts_at <= $2)
@@ -101,7 +154,19 @@ export async function validateCoupon(
   if (!coupon) {
     return { valid: false, reason: "invalid", minimumOrderCents: 0 };
   }
-  if (subtotalCents < coupon.minimum_order_cents) {
+  const { subtotalCents, eligibleSubtotalCents, eligibleItemCount } = await getEligibleSubtotal(
+    db,
+    coupon.category_scope,
+    items,
+  );
+  if (coupon.category_scope !== "all" && eligibleItemCount === 0) {
+    return {
+      valid: false,
+      reason: "category_mismatch",
+      minimumOrderCents: coupon.minimum_order_cents,
+    };
+  }
+  if (eligibleSubtotalCents < coupon.minimum_order_cents) {
     return {
       valid: false,
       reason: "minimum_order",
@@ -112,7 +177,7 @@ export async function validateCoupon(
   const discountCents = calculateDiscount(
     coupon.discount_type,
     coupon.discount_value,
-    subtotalCents,
+    eligibleSubtotalCents,
   );
   return {
     valid: true,
@@ -205,9 +270,10 @@ export async function createOrder(
         minimum_order_cents: number;
         usage_limit: number | null;
         usage_count: number;
+        category_scope: string;
       }>(
         `SELECT discount_type, discount_value, minimum_order_cents, usage_limit,
-                  usage_count
+                  usage_count, category_scope
            FROM coupons
            WHERE code = $1 AND active = 1
              AND (starts_at IS NULL OR starts_at <= $2)
@@ -216,10 +282,31 @@ export async function createOrder(
         [couponCode, now, now],
       );
       const coupon = rows[0];
-      if (!coupon || subtotalCents < coupon.minimum_order_cents) {
+      const eligibleSubtotalCents =
+        coupon?.category_scope === "all"
+          ? subtotalCents
+          : coupon
+            ? orderItems
+                .filter((item) => matchesCouponScope(item.category, coupon.category_scope))
+                .reduce((sum, item) => sum + item.lineTotalCents, 0)
+            : 0;
+      if (!coupon) {
         throw new OrderCreationError("invalid_coupon");
       }
-      discountCents = calculateDiscount(coupon.discount_type, coupon.discount_value, subtotalCents);
+      const hasEligibleItem =
+        coupon.category_scope === "all" ||
+        orderItems.some((item) => matchesCouponScope(item.category, coupon.category_scope));
+      if (!hasEligibleItem) {
+        throw new OrderCreationError("coupon_category_mismatch");
+      }
+      if (eligibleSubtotalCents < coupon.minimum_order_cents) {
+        throw new OrderCreationError("invalid_coupon");
+      }
+      discountCents = calculateDiscount(
+        coupon.discount_type,
+        coupon.discount_value,
+        eligibleSubtotalCents,
+      );
       const usage = await transaction.query(
         `UPDATE coupons SET usage_count = usage_count + 1
            WHERE code = $1 AND active = 1
@@ -270,10 +357,9 @@ export async function createOrder(
     const orderResult = await transaction.query<{ id: number | string }>(
       `INSERT INTO orders (
           order_number, customer_name, customer_phone, street, street_number,
-          neighborhood, address_complement, payment, cash_change_mode,
-          cash_amount_cents, subtotal_cents, discount_cents, total_cents,
-          coupon_code, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+          neighborhood, address_complement, payment, cash_change_mode, delivery_method,
+          cash_amount_cents, subtotal_cents, discount_cents, total_cents, coupon_code, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING id`,
       [
         number,
@@ -285,6 +371,7 @@ export async function createOrder(
         form.complemento,
         input.payment,
         input.cashChangeMode,
+        input.deliveryMethod,
         cashAmountCents,
         subtotalCents,
         discountCents,
@@ -316,6 +403,7 @@ export async function createOrder(
     return {
       number,
       form,
+      deliveryMethod: input.deliveryMethod,
       payment: input.payment,
       cashChangeMode: input.cashChangeMode,
       cashAmountCents,
@@ -356,6 +444,7 @@ export async function listManagedOrders(
     payment: Payment;
     cash_change_mode: CashChangeMode;
     cash_amount_cents: number | null;
+    delivery_method: DeliveryMethod;
     subtotal_cents: number;
     discount_cents: number;
     total_cents: number;
@@ -365,7 +454,7 @@ export async function listManagedOrders(
   }>(
     `SELECT id, order_number, customer_name, customer_phone, street, street_number,
               neighborhood, address_complement, payment, cash_change_mode,
-              cash_amount_cents, subtotal_cents, discount_cents, total_cents,
+              cash_amount_cents, delivery_method, subtotal_cents, discount_cents, total_cents,
               coupon_code, status, created_at
        FROM orders ${dateCondition} ORDER BY created_at DESC, id DESC ${resultLimit}`,
     dateValues,
@@ -376,6 +465,7 @@ export async function listManagedOrders(
     order_id: number | string;
     product_id: string;
     product_name: string;
+    category: string | null;
     unit: string;
     quantity: number;
     unit_price_cents: number;
@@ -386,7 +476,7 @@ export async function listManagedOrders(
     const orderIds = rows.slice(offset, offset + 500).map((row) => row.id);
     const placeholders = orderIds.map((_, index) => `$${index + 1}`).join(", ");
     const itemResults = await db.query<OrderItemRow>(
-      `SELECT order_id, product_id, product_name, unit, quantity, unit_price_cents, line_total_cents
+      `SELECT order_id, product_id, product_name, category, unit, quantity, unit_price_cents, line_total_cents
        FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
       orderIds,
     );
@@ -416,11 +506,13 @@ export async function listManagedOrders(
         complemento: row.address_complement,
       },
       payment: row.payment,
+      deliveryMethod: row.delivery_method,
       cashChangeMode: row.cash_change_mode,
       cashAmountCents: row.cash_amount_cents,
       items: items.map((item) => ({
         productId: item.product_id,
         name: item.product_name,
+        category: item.category ?? "",
         unit: item.unit,
         qty: item.quantity,
         unitPriceCents: item.unit_price_cents,

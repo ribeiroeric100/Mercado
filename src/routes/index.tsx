@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Layout } from "@/components/Layout";
 import { ProductCard } from "@/components/ProductCard";
@@ -104,28 +104,19 @@ function Home() {
           </div>
         )}
         {banners.length > 1 && (
-          <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 sm:bottom-5 sm:right-5">
-            <button
-              type="button"
-              onClick={() =>
-                setBannerIndex((current) => (current - 1 + banners.length) % banners.length)
-              }
-              aria-label="Banner anterior"
-              className="grid h-8 w-8 place-items-center rounded-full bg-card/90 text-foreground"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="px-1 text-xs font-semibold text-foreground">
-              {bannerIndex + 1}/{banners.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => setBannerIndex((current) => (current + 1) % banners.length)}
-              aria-label="Próximo banner"
-              className="grid h-8 w-8 place-items-center rounded-full bg-card/90 text-foreground"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+          <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/20 px-3 py-2 backdrop-blur-sm sm:bottom-5">
+            {banners.map((banner, index) => (
+              <button
+                key={banner.id}
+                type="button"
+                onClick={() => setBannerIndex(index)}
+                aria-label={`Exibir banner ${index + 1}`}
+                aria-current={bannerIndex === index ? "true" : undefined}
+                className={`h-2.5 rounded-full border border-white/80 transition-all ${
+                  bannerIndex === index ? "w-7 bg-white/95" : "w-2.5 bg-white/35"
+                }`}
+              />
+            ))}
           </div>
         )}
       </section>
