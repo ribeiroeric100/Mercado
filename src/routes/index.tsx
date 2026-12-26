@@ -5,7 +5,7 @@ import { Layout } from "@/components/Layout";
 import { ProductCard } from "@/components/ProductCard";
 import { useCart } from "@/lib/cart";
 import { getStoreSettingsFn, listActiveBannersFn } from "@/lib/api/store-management.functions";
-import type { ManagedBanner, StoreSettings } from "@/lib/store-types";
+import { formatOpeningHours, type ManagedBanner, type StoreSettings } from "@/lib/store-types";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -55,9 +55,7 @@ function Home() {
 
   const activeBanner = banners[bannerIndex] ?? banners[0];
   const availableDays = storeSettings?.hoursConfigured
-    ? Object.entries(storeSettings.hours)
-        .filter(([, hours]) => hours.open)
-        .map(([day, hours]) => `${day} ${hours.opensAt}–${hours.closesAt}`)
+    ? formatOpeningHours(storeSettings.hours)
     : [];
 
   return (

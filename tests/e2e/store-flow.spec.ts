@@ -83,6 +83,16 @@ test("cesta do produto permanece no modal e no checkout", async ({ page }) => {
   await expect(page.getByText("R$ 10,50").first()).toBeVisible();
 });
 
+test("site agrupa os dias úteis e mantém sábado e domingo separados", async ({ page }) => {
+  await page.goto("/");
+  const schedule = page.getByRole("heading", { name: "Horários" }).locator("..").locator("p");
+
+  await expect(schedule.getByText("Segunda a sexta 09:00–18:00")).toBeVisible();
+  await expect(schedule.getByText("Sábado 09:00–18:00")).toBeVisible();
+  await expect(schedule.getByText("Domingo 09:00–18:00")).toBeVisible();
+  await expect(schedule.locator("span")).toHaveCount(3);
+});
+
 test("cliente retorna do WhatsApp à confirmação sem cair em uma aba em branco", async ({
   page,
 }) => {
@@ -101,7 +111,14 @@ test("cliente retorna do WhatsApp à confirmação sem cair em uma aba em branco
   await expect(page).toHaveURL(/\/pedido-confirmado$/);
   await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Voltar ao site" })).toBeVisible();
-  await expect(page.getByRole("img", { name: /Comprovante do pedido/ })).toBeVisible();
+  const receipt = page.getByRole("img", { name: /Comprovante do pedido/ });
+  await expect(receipt).toBeVisible();
+  await expect
+    .poll(() => receipt.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBe(768);
+  await expect
+    .poll(() => receipt.evaluate((image) => (image as HTMLImageElement).naturalHeight))
+    .toBeGreaterThan(1_000);
   await expect(page.getByRole("link", { name: /Baixar imagem para anexar/ })).toHaveAttribute(
     "download",
     /^pedido-VM-.*\.png$/,
@@ -182,6 +199,25 @@ test("pedido para retirada informa troco no WhatsApp sem endereço", async ({ pa
   expect(message).toContain("*ENTREGA*\nCliente de Teste\nRetirada na loja");
   expect(message).not.toContain("Rua de Teste");
   expect(message).toContain("Troco para R$ 100,00 (levar R$ 94,75)");
+});
+
+test("pedido em dinheiro sem necessidade de troco pode ser confirmado", async ({ page }) => {
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, body: "WhatsApp test target" }),
+    );
+  await addProductAndOpenCheckout(page);
+  await fillCheckout(page);
+  await page.getByRole("button", { name: "Dinheiro" }).click();
+  await page.getByRole("button", { name: "Não preciso de troco" }).click();
+  await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+
+  await expect(page).toHaveURL(/^https:\/\/wa\.me\/15551234567/);
+  const message = getWhatsAppMessage(page.url());
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Pedido registrado com sucesso!" })).toBeVisible();
+  expect(message).toContain("*PAGAMENTO*\nDinheiro\nSem troco");
 });
 
 test("confirmação mantém os botões de WhatsApp e de retorno ao site", async ({ page }) => {

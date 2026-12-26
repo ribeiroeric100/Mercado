@@ -76,13 +76,13 @@ db.prepare(
 const openingHours = Object.fromEntries(
   ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"].map((day) => [
     day,
-    { open: false, opensAt: "09:00", closesAt: "18:00" },
+    { open: true, opensAt: "09:00", closesAt: "18:00" },
   ]),
 );
 db.prepare(
   `INSERT INTO store_settings (id, phone, opening_hours, hours_configured, updated_at)
-   VALUES (1, ?, ?, 0, ?)`,
-).run("15551234567", JSON.stringify(openingHours), new Date().toISOString());
+   VALUES (1, ?, ?, ?, ?)`,
+).run("15551234567", JSON.stringify(openingHours), 1, new Date().toISOString());
 db.prepare(
   `INSERT INTO coupons (code, discount_type, discount_value, minimum_order_cents)
    VALUES (?, ?, ?, ?)`,

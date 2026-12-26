@@ -91,7 +91,7 @@ function CheckoutPage() {
     setCashChangeMode(mode);
     setForm((current) => ({
       ...current,
-      troco: mode === "none" ? "Não preciso de troco" : "",
+      troco: "",
     }));
     setSubmitError("");
   };
@@ -114,7 +114,7 @@ function CheckoutPage() {
           deliveryMethod,
           payment,
           cashChangeMode: payment === "dinheiro" ? cashChangeMode : null,
-          cashAmount: payment === "dinheiro" ? form.troco : "",
+          cashAmount: payment === "dinheiro" && cashChangeMode === "change" ? form.troco : "",
           couponCode,
           items: detailed.map(({ product, qty }) => ({ id: product.id, qty })),
         },
